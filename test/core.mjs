@@ -44,3 +44,31 @@ test("queue duplicate edits, restore, previous, stop and end", () => {
   assert.deepEqual(shuffled(tracks,()=>0),[b,c,a]);
   assert.deepEqual(tracks,[a,b,c]);
 });
+test("GM gate and stale events on skip or stop", async () => {
+  const {Air, Preview} = await import("../scripts/air.mjs");
+  const sound = new EventTarget();
+  const doc = {id:"1", getFlag:()=>true, sound, playing:true, volume:0.4,
+    path:"Demo/audio.wav", async update(patch){Object.assign(this,patch);}};
+  const list = {sounds:[doc], getFlag:()=>true, async stopSound(d){d.playing=false;},
+    async deleteEmbeddedDocuments(){this.sounds=[];}, async playSound(d){d.playing=true;}};
+  doc.parent=list;
+  globalThis.game={user:{isGM:false,id:"p"},users:{},playlists:[list]};
+  let ended=0;
+  const air = new Air(()=>ended++,assert.fail);
+  await assert.rejects(air.start({}),/ведущего/);
+  await assert.rejects(new Preview(()=>{},assert.fail).play({}),/ведущего/);
+  game.user={isGM:true,id:"gm"};
+  assert.equal(air.recover(),doc.path);
+  await air.pause();
+  sound.dispatchEvent(new Event("end"));
+  assert.equal(ended,0);
+  await air.pause();
+  sound.dispatchEvent(new Event("end"));
+  sound.dispatchEvent(new Event("end"));
+  assert.equal(ended,1);
+  air.recover();
+  await air.stop();
+  sound.dispatchEvent(new Event("end"));
+  assert.equal(ended,1);
+  assert.equal(list.sounds.length,0);
+});

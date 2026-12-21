@@ -53,6 +53,8 @@ export class Air {
   get active() { return !!this.doc; }
 
   recover() {
+    this.#detach();
+    requireGM();
     const doc = this.list?.sounds.find(s => s.getFlag(ID, "live") === true);
     if (!doc || !(doc.playing || doc.pausedTime > 0)) return null;
     this.doc = doc;

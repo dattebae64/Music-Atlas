@@ -42,7 +42,7 @@ export function index(rows, root) {
         try { cover = base + "/" + encodePath(row.cover); } catch { /* use fallback */ }
       }
       if (!cover) missing++;
-      const track = { id: file, path, cover, title, artist, album, group,
+      const track = { id: row.file, path, cover, title, artist, album, group,
         key: fold([title, artist, album, group, row.category, row.file].join(" ")) };
       let node = tree;
       node.all.push(track);
