@@ -1,0 +1,14 @@
+*
+!/.gitignore
+!/module.json
+!/README.md
+!/scripts/
+!/scripts/*.mjs
+!/styles/
+!/styles/*.css
+!/test/
+!/test/*.mjs
+!/test/*.py
+!/test/*.html
+!/tools/
+!/tools/*.py
