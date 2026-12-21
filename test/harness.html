@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="UTF-8">
+<link rel="stylesheet" href="/styles/player.css">
+<style>body{background:#080e11;color:white;font:14px sans-serif;margin:0} .window-content{display:flex;height:690px}button{cursor:pointer}</style>
+<div id="playlist"><div class="directory-header"></div></div>
+<button id="gesture">Звук</button>
+<script type="module">
+const gm = location.search === "?gm";
+window.errors = [];
+window.ui = {notifications:{error:s=>errors.push(s), warn:s=>errors.push(s)},playlists:{rendered:true,element:document.querySelector("#playlist")}};
+const hooks = {};
+window.Hooks = {once:(k,v)=>hooks[k]=v,on:(k,v)=>hooks[k]=v};
+window.CONST = {PLAYLIST_MODES:{DISABLED:-1}};
+window.game = {user:{isGM:gm,id:gm?"gm":"p"}, world:{id:"test"},users:{activeGM:{id:"gm"}},audio:{locked:false},playlists:[]};
+let count = 0;
+const flag = function (id,key) { return this.flags[id]?.[key]; };
+window.listen = async function (state) {
+  if (!state?.playing) { window.live?.pause(); return; }
+  if (window.live?.getAttribute("src") !== "/" + state.path) {
+    window.live?.pause();
+    window.live = new Audio("/" + state.path);
+  }
+  live.volume = state.volume;
+  if (!live.paused) return;
+  live.currentTime = state.pausedTime ?? 0;
+  try { await live.play(); }
+  catch(e) { if(e.name==="NotAllowedError") window.blocked=true; else if(e.name!=="AbortError") errors.push(e.message); }
+};
+if (!gm) {
+  const recover = () => listen(JSON.parse(localStorage.getItem("mock-state")));
+  window.addEventListener("storage",e=>{ if(e.key==="mock-state") recover(); });
+  document.querySelector("#gesture").onclick = recover;
+  recover();
+}
+class Playlist {
+  static async create(fields) {
+    const list = Object.assign(new Playlist(), fields, {sounds:[],getFlag:flag});
+    game.playlists.push(list);
+    return list;
+  }
+  async createEmbeddedDocuments(type,[data]) {
+    const el = new Audio("/" + data.path);
+    const sound = new EventTarget();
+    el.onended = () => sound.dispatchEvent(new Event("end"));
+    Object.defineProperties(sound,{duration:{get:()=>el.duration},currentTime:{get:()=>el.currentTime}});
+    const doc = {...data,id:++count,el,sound,getFlag:flag,parent:this,async update(patch) {
+      Object.assign(this,patch);
+      const {playing,path,volume,pausedTime}=this;
+      localStorage.setItem("mock-state",JSON.stringify({playing,path,volume,pausedTime}));
+      if (!playing) { el.pause(); return; }
+      el.volume = volume;
+      if (el.paused) { el.currentTime = pausedTime || 0; await el.play(); }
+    }};
+    this.sounds.push(doc);
+    return [doc];
+  }
+  async playSound(doc) { await doc.update({playing:true}); }
+  async stopSound(doc) { await doc.update({playing:false,pausedTime:0}); }
+  async deleteEmbeddedDocuments(type,ids) { this.sounds=this.sounds.filter(d=>!ids.includes(d.id)); }
+}
+class ApplicationV2 {
+  async render() {
+    this.element = document.createElement("div");
+    this.element.id="music-atlas";
+    this.element.innerHTML='<div class="window-content"></div>';
+    document.body.append(this.element);
+    this._replaceHTML(await this._renderHTML(),this.element.firstChild);
+    this.rendered=true;
+    this._onRender();
+    window.app=this;
+  }
+  _onRender(){}
+  _onClose(){}
+  close(){ this._onClose(); this.element.remove(); this.rendered=false; }
+}
+window.foundry={applications:{api:{ApplicationV2}},utils:{getRoute:p=>"/"+p},documents:{Playlist}};
+await import("/scripts/main.mjs");
+hooks.ready();
+window.ready=true;
+</script>
