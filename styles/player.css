@@ -260,7 +260,7 @@
   .ma-row .ma-listen { position:relative }
   .ma-row .ma-listen > .ma-i { position:absolute; left:3px; width:38px; height:38px; padding:9px; border-radius:6px; background:#0b141dbf; opacity:0 }
   .ma-row .ma-listen:hover > .ma-i,.ma-row .ma-listen[aria-pressed=true] > .ma-i { opacity:1 }
-  .ma-row:not(:hover):not(:focus-within) button:has(.ma-i-top) { opacity:0 }
+  .ma-row:not(:hover):not(:focus-within) button:has(.ma-i-top) { opacity:.64 }
   .ma-row button.ma-locate { color:var(--dim) }
   .ma-row .ma-air { border-radius:7px }
   .ma-tabs { gap:3px }
@@ -304,5 +304,87 @@
     .ma-sort-card .ma-art { display:none }
     .ma-editor button { font-size:12px; padding:0 6px; height:29px }
     .ma-editor .ma-edbody { padding-top:6px }
+  }
+}
+
+/* Permanent section and folder lanes. The transport is outside their scroll containers. */
+#music-atlas .ma-panel {
+  .ma-toolbar { height:47px }
+  .ma-main { container-type:inline-size; min-width:0 }
+  .ma-folders { padding:7px 5px 5px; border:0 }
+  .ma-nav,.ma-manage { height:29px; gap:7px; padding:0 7px; border-radius:5px; margin-bottom:0 }
+  .ma-manage { margin-top:5px }
+  .ma-nav .ma-i { width:15px }
+  .ma-kicker { padding:13px 7px 7px; border-top:1px solid var(--line); margin-top:6px }
+  .ma-link { height:25px; font-size:12px }
+  .ma-link span,.ma-branch-name span { text-align:left }
+  .ma-separator { flex:0 0 5px; touch-action:none; cursor:col-resize; background:linear-gradient(90deg,transparent 2px,var(--line) 2px 3px,transparent 3px) }
+  .ma-separator:hover,.ma-separator:focus-visible { background:var(--accent); outline:0 }
+  .ma-branches { display:flex; flex-direction:column; flex:none; width:min(var(--branch,22%),30%); background:#151d28; padding:0 5px 5px }
+  .ma-branches[hidden]+.ma-separator,.ma-folders[hidden]+.ma-separator { display:none }
+  .ma-branch-head { display:flex; flex:none; align-items:center; gap:6px; height:38px; padding:0 3px 0 7px; font-size:12px }
+  .ma-branch-head button { margin-left:auto }
+  .ma-branch-list { overflow-x:hidden; container-type:size }
+  .ma-branch-list:not(.ma-tiles) .ma-branch { --entry:clamp(21px, 100cqh / var(--branch-count,1), 25px) }
+  .ma-branch { display:flex; align-items:center }
+  .ma-branch button:has(> svg:only-child) { width:18px; height:var(--entry,25px); background:none }
+  button.ma-branch-name { flex:1; height:var(--entry,25px); justify-content:start; gap:5px; padding:0 6px; background:none; font-size:12px; font-weight:460; border-radius:5px; color:#d5deeb }
+  .ma-branch-name > small { flex:none; margin-left:auto; font-size:11px }
+  .ma-branch-name:has(span small) { height:40px }
+  .ma-branch-name span small { font-size:10px }
+  .ma-branch-name[aria-current] { color:var(--accent); background:var(--tint); font-weight:650 }
+  .ma-tiles .ma-branch-name { height:52px; position:relative; isolation:isolate; color:white; overflow:hidden; padding:0 8px; margin:2px 0 }
+  .ma-tiles .ma-scene { z-index:-1 }
+  .ma-tiles .ma-branch-name[aria-current] { border-color:var(--accent); color:var(--accent) }
+  .ma-tiles .ma-branch-name > small { color:white }
+  .ma-sounding { box-shadow:inset 3px 0 var(--live) }
+  .ma-sounding > small { color:var(--live) }
+  .ma-scope { padding:9px 10px 6px; gap:5px }
+  .ma-scope select { max-width:100%; margin:0; height:28px; font-size:11px }
+  .ma-scope h2 { font-size:18px; max-width:calc(100% - 130px) }
+  .ma-results { padding-inline:9px }
+  .ma-shortcuts { display:flex; align-items:center; gap:6px; padding:4px 10px; background:#10151d; overflow-x:auto; scrollbar-width:thin; flex:none; border-top:1px solid var(--line) }
+  &.ma-mini .ma-shortcuts,&.ma-editing .ma-shortcuts { display:none }
+  .ma-shortcuts > small { flex:none; padding:0 6px }
+  .ma-scene-link { display:flex; gap:1px; align-items:center; flex:none; border-radius:6px; background:#212d3d; padding-left:3px }
+  .ma-scene-link button { height:27px; padding:0 8px; font-size:12px; max-width:205px; background:transparent }
+  .ma-scene-link button:has(> svg:only-child) { height:27px; width:27px; border-right:1px solid #ffffff0f }
+  .ma-scene-link .ma-i { width:14px }
+  .ma-scene-link .ma-i-play { width:11px; color:var(--accent) }
+  .ma-transport { gap:5px }
+  select.ma-mode { height:27px; font-size:11px; padding:0 3px; cursor:pointer; max-width:108px; color:var(--ink); margin-left:3px }
+  .ma-samples { display:flex; align-items:center; justify-content:center; gap:5px }
+  .ma-samples button { height:21px; padding:0 6px; font-size:11px; color:var(--live); background:#ffffff0b }
+  .ma-program:not(:empty) { padding:10px 12px; margin:0 0 8px; border-radius:9px; background:#203537; line-height:1.55 }
+  .ma-program strong { color:var(--live) }
+}
+@container (min-width:700px) {
+  #music-atlas .ma-panel {
+    .ma-folders-toggle { display:none }
+    .ma-folders { width:min(var(--section,19%),23%); position:static; box-shadow:none; z-index:auto }
+  }
+}
+@container (max-width:699px) {
+  #music-atlas .ma-panel {
+    .ma-folders+.ma-separator { display:none }
+    .ma-branches { width:min(var(--branch,28%),32%) }
+    .ma-transport { gap:0 }
+    .ma-transport button:has(> svg:only-child) { width:25px; height:29px }
+    .ma-transport button.ma-primary { width:30px }
+    .ma-deck { grid-template-columns:1fr minmax(205px,1.3fr) 130px }
+    select.ma-mode { width:94px; font-size:10px }
+  }
+}
+@container (max-width:575px) {
+  #music-atlas .ma-panel {
+    .ma-actions { margin:0; gap:4px }
+    .ma-scope { padding:5px 7px; gap:3px }
+    .ma-actions button { padding:0 6px; height:27px; font-size:11px }
+    .ma-actions .ma-i { display:none }
+    .ma-row button:has(> svg:only-child) { width:25px }
+    .ma-row .ma-air { padding:0 6px; gap:4px }
+    .ma-row .ma-locate { display:none }
+    .ma-row .ma-listen { gap:7px }
+    .ma-branch-head { padding-inline:3px; gap:2px }
   }
 }

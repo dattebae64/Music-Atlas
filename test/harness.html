@@ -46,6 +46,20 @@ class Playlist {
   async createEmbeddedDocuments(type,[data]) {
     const el = new Audio("/" + data.path);
     const sound = new EventTarget();
+    const context=window.audioContext ??= new AudioContext();
+    const src=context.createMediaElementSource(el);
+    const meter=context.createAnalyser();
+    meter.connect(context.destination);
+    Object.assign(sound,{context,meter,effects:[],applyEffects(effects){
+      src.disconnect();
+      for(const effect of this.effects) effect.disconnect();
+      this.effects=effects;
+      let output=src;
+      for(const effect of effects) output=output.connect(effect);
+      output.connect(meter);
+    }});
+    sound.applyEffects([]);
+    Object.defineProperty(sound,"playing",{get:()=>!el.paused});
     el.onended = () => sound.dispatchEvent(new Event("end"));
     Object.defineProperties(sound,{duration:{get:()=>el.duration},currentTime:{get:()=>el.currentTime}});
     const doc = {...data,id:++count,el,sound,getFlag:flag,parent:this,async update(patch) {

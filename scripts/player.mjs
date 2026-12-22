@@ -2,8 +2,8 @@ import { Editor } from "./editor.mjs";
 import { organize, emptyLibrary, libraryStore } from "./library.mjs";
 import {el, icon, button, cover, label} from "./ui.mjs";
 import { Navigation } from "./navigation.mjs";
-import { Queue } from "./queue.mjs";
-import { Air, Preview, requireGM, route } from "./air.mjs";
+import { Queue, modes } from "./queue.mjs";
+import { Air, Preview, Monitor, requireGM, route } from "./air.mjs";
 import { arrays, parseCatalog, rootPath } from "./catalog.mjs";
 
 const PAGE = 40;
@@ -34,11 +34,13 @@ function fill(input, value) {
 
 class Player extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {id:"music-atlas", window:{title:"Music Atlas", resizable:true},
-    position:{width:1120, height:710}};
+    position:{width:1190, height:795}};
   key = ["music-atlas", game.world.id, game.user.id].join(":");
   q = new Queue();
   air = new Air(doc => this.finished(doc), message => { error(message); this.levels(); });
   preview = new Preview(() => this.drawPreview(), error);
+  monitor = new Monitor();
+  duck = 0.15;
   nav = null;
   qpage = 0;
   busy = false;
@@ -70,6 +72,12 @@ class Player extends foundry.applications.api.ApplicationV2 {
           <div class="ma-tree ma-scroll"></div>
           <button type="button" class="ma-manage" disabled aria-label="Управление"><span>Управление</span></button>
         </nav>
+        <div class="ma-separator" role="separator" aria-label="Ширина разделов" aria-orientation="vertical" tabindex="0"></div>
+        <nav class="ma-branches" aria-label="Подпапки" hidden>
+          <div class="ma-branch-head"></div>
+          <div class="ma-branch-list ma-scroll"></div>
+        </nav>
+        <div class="ma-separator" role="separator" aria-label="Ширина подпапок" aria-orientation="vertical" tabindex="0"></div>
         <div class="ma-main">
           <div class="ma-scope"></div>
           <div class="ma-results ma-scroll"></div>
@@ -77,10 +85,16 @@ class Player extends foundry.applications.api.ApplicationV2 {
         <div class="ma-shade" hidden></div>
         <div class="ma-upcoming ma-side">
           <div class="ma-heading ma-queue-head"></div>
-          <div class="ma-queue ma-scroll"></div><div class="ma-qpages"></div>
+          <div class="ma-program"></div><div class="ma-queue ma-scroll"></div><div class="ma-qpages"></div>
         </div>
         <div class="ma-config ma-scroll" hidden>
           <div class="ma-heading"><h3>Настройки библиотеки</h3><div class="ma-config-close"></div></div>
+          <label>Эфир у ГМа при предпрослушивании
+            <select class="ma-duck">
+              <option value="0">Тишина</option><option value="0.15">15% обычной громкости</option>
+              <option value="0.4">40% обычной громкости</option><option value="1">Без приглушения</option>
+            </select>
+          </label>
           <h2>Источник музыки</h2>
           <p>Путь к папке указывается от Foundry Data. Поля каталога определятся автоматически.</p>
           <div class="ma-path"><label>Папка в Data<input class="ma-root" placeholder="_RPG_Sorted"></label>
@@ -92,8 +106,9 @@ class Player extends foundry.applications.api.ApplicationV2 {
           <div class="ma-status" role="status"></div><div class="ma-mapping"></div>
         </div>
       </div>
+      <div class="ma-shortcuts" hidden></div>
       <div class="ma-preview" hidden>
-        <div class="ma-audition"></div>${meter("preview","ГМ")}${volume("ma-private","Только ГМ")}
+        <div class="ma-audition"></div><div class="ma-cue">${meter("preview","ГМ")}<div class="ma-samples"></div></div>${volume("ma-private","Только ГМ")}
       </div>
       <div class="ma-deck">
         <div class="ma-current"></div>
@@ -115,6 +130,19 @@ class Player extends foundry.applications.api.ApplicationV2 {
     let cfg;
     try { cfg = JSON.parse(this.read("config")); } catch { /* allow reconfiguration */ }
     this.config = cfg;
+    const saved=this.read("duck");
+    if (["0","0.15","0.4","1"].includes(saved)) this.duck=Number(saved);
+    $(".ma-duck").value=String(this.duck);
+    $(".ma-duck").onchange=e=>{
+      this.duck=Number(e.target.value);
+      this.write("duck",String(this.duck));
+      this.syncMonitor();
+    };
+    for (const n of [25,50,75]) $(".ma-samples").append(button("Перейти к "+n+"%",()=>{
+      try { this.preview.seek(this.preview.audio.duration*n/100); this.tick(); }
+      catch(e) { error(e.message); }
+    },null,n+"%"));
+    this.splitters();
     $(".ma-root").value = cfg?.root ?? "_RPG_Sorted";
     $(".ma-index").value = cfg?.file ?? "MusicAtlas/catalog.json";
     $(".ma-manage").onclick = async () => {
@@ -205,11 +233,42 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.request?.abort();
     this.panel = null;
     this.preview.stop();
+    this.monitor.release();
     super._onClose(options);
+  }
+  splitters() {
+    this.panel.querySelectorAll(".ma-separator").forEach((bar,i)=>{
+      const key=i ? "branchWidth" : "sectionWidth";
+      const apply=value=>{
+        const width=Math.min(i ? 360 : 300, Math.max(130,value));
+        this.panel.style.setProperty(i ? "--branch" : "--section",width+"px");
+        bar.setAttribute("aria-valuenow",width);
+      };
+      if (+this.read(key)) apply(+this.read(key));
+      bar.onpointerdown=e=>{
+        const start=e.clientX, width=bar.previousElementSibling.offsetWidth;
+        bar.setPointerCapture(e.pointerId);
+        bar.onpointermove=event=>apply(width+event.clientX-start);
+        bar.onlostpointercapture=()=>{
+          bar.onpointermove=null;
+          this.write(key,String(bar.previousElementSibling.offsetWidth));
+        };
+      };
+      bar.onkeydown=e=>{
+        if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+        e.preventDefault();
+        apply(bar.previousElementSibling.offsetWidth+(e.key==="ArrowLeft" ? -10 : 10));
+        this.write(key,String(bar.previousElementSibling.offsetWidth));
+      };
+      bar.ondblclick=()=>{
+        this.panel.style.removeProperty(i ? "--branch" : "--section");
+        this.write(key,"");
+      };
+    });
   }
   layout() {
     if (!this.panel) return;
-    const wide=this.panel.clientWidth>=860;
+    const wide=this.panel.clientWidth>=700;
     const crumbs=this.$(".ma-crumbs");
     if (this.lastWidth!==this.panel.clientWidth) {
       this.lastWidth=this.panel.clientWidth;
@@ -247,7 +306,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if(enable) this.expandedScroll=this.$(".ma-results").scrollTop;
     this.fullSize = enable ? {width:this.element.offsetWidth, height:this.element.offsetHeight} : null;
     this.layout();
-    const size = enable ? {width:680, height: this.preview.audio ? 200 : 143} : original;
+    const size = enable ? {width:680, height: this.preview.audio ? 218 : 143} : original;
     this.setPosition({...size,
       left:Math.max(0,Math.min(this.position.left,window.innerWidth-size.width)),
       top:Math.max(0,Math.min(this.position.top,window.innerHeight-size.height))});
@@ -394,6 +453,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.q.current=update(this.q.current);
     this.q.history=this.q.history.map(update);
     this.q.upcoming=this.q.upcoming.map(update);
+    if (this.q.source) this.q.source.tracks=this.q.source.tracks.map(update);
     this.node=catalog.folders.get(this.node?.path) ?? catalog.tree;
     if (!this.node.direct.length) this.recursive=true;
     if (!this.panel) return;
@@ -428,10 +488,11 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.query = this.$(".ma-search").value = "";
     this.queueKey = cfg.standalone ? "queue:personal" : "queue:" + cfg.root + "/" + cfg.file;
     this.q = new Queue();
-    try { this.q.restore(this.read(this.queueKey),catalog.all); }
+    try { this.q.restore(this.read(this.queueKey),catalog.all,catalog.folders); }
     catch { ui.notifications.warn("Music Atlas · Не удалось восстановить очередь"); }
     const current = this.air.recover();
     this.q.current = catalog.all.find(t => t.path === current) ?? null;
+    if (!this.q.current || this.q.source?.live!==this.q.current.id) this.q.source=null;
     this.config = cfg;
     this.write("config",JSON.stringify(cfg));
     this.settings(false);
@@ -484,7 +545,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (!this.panel) return;
     const items = this.q.upcoming;
     this.$(".ma-queue-toggle span").textContent = count(items.length);
-    this.$(".ma-queue-head").replaceChildren(el("h3","Очередь · "+count(items.length)),
+    this.$(".ma-queue-head").replaceChildren(el("h3","Вручную · "+count(items.length)),
       button("Очистить",()=>{
         if (this.busy || !confirm("Убрать все треки из очереди? Эфир продолжится.")) return;
         this.q.upcoming = [];
@@ -493,11 +554,20 @@ class Player extends foundry.applications.api.ApplicationV2 {
       button("Скрыть очередь",()=>this.toggle("queue"),"close"));
     const list = this.$(".ma-queue");
     if (this.pane!=="queue") {list.replaceChildren(); return;}
+    const source=this.q.source;
+    const program=this.$(".ma-program");
+    program.replaceChildren();
+    if(source) {
+      program.append(el("strong",source.title+" · "+(source.index+1)+" / "+count(source.tracks.length)));
+      const next=this.q.continuation();
+      program.append(el("small",next ? "Далее · "+next.title : "Остановка после трека"));
+      program.append(el("small",source.shuffle ? "В случайном порядке" : "По порядку"));
+    }
     const scroll = list.scrollTop;
     list.replaceChildren();
     if (!items.length) {
       const empty = el("div",null,"ma-empty");
-      empty.append(icon("queue"),el("strong","Очередь пуста"),el("p","Нажмите + у трека или добавьте всю папку."));
+      empty.append(icon("queue"),el("strong",source ? "Вставок нет" : "Очередь пуста"),el("p",source ? "Добавьте трек через +. После вставки продолжится папка." : "Нажмите + у трека или добавьте всю папку."));
       list.append(empty);
     }
     this.paginate(items,"qpage",".ma-qpages",()=>{ list.scrollTop=0; this.drawQueue(); }).forEach((track,n)=>{
@@ -539,7 +609,12 @@ class Player extends foundry.applications.api.ApplicationV2 {
     });
     list.scrollTop = scroll;
   }
+  syncMonitor() {
+    if (!this.preview.audio || this.duck===1) this.monitor.release(true);
+    else this.monitor.sync(this.air.doc?.playing ? this.air.doc.sound : null,this.duck);
+  }
   drawPreview() {
+    this.syncMonitor();
     if (!this.panel) return;
     const track = this.preview.track;
     this.$(".ma-preview").hidden = !track;
@@ -548,10 +623,10 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.$(".ma-audition").replaceChildren();
     if (track) this.$(".ma-audition").append(icon("headphones"),label(track),
       button("Остановить предпрослушивание",()=>this.preview.stop(),"close"));
-    if (track && !this.editor) this.$(".ma-audition").append(button("Вывести прослушиваемый трек в эфир",()=>this.transition("play",[track]),"radio","В эфир","ma-air"));
+    if (track && !this.editor) this.$(".ma-audition").append(button("Вывести прослушиваемый трек в эфир",()=>this.startSelection(this.preview.selection ?? this.nav.fromFolder(track)),"radio","В эфир","ma-air"));
     this.markRows();
     this.tick();
-    if (this.fullSize) this.setPosition({height:track ? 200 : 143});
+    if (this.fullSize) this.setPosition({height:track ? 218 : 143});
   }
   tick() {
     if (!this.panel) return;
@@ -568,7 +643,11 @@ class Player extends foundry.applications.api.ApplicationV2 {
     };
     update("air",this.air.elapsed,this.air.duration,this.busy);
     const audio = this.preview.audio;
-    if (audio) update("preview",audio.currentTime,audio.duration,!this.preview.seekable);
+    if (audio) {
+      update("preview",audio.currentTime,audio.duration,!this.preview.seekable);
+      for(const b of this.panel.querySelectorAll(".ma-samples button")) b.disabled=!this.preview.seekable;
+      if (this.duck!==1) this.syncMonitor();
+    }
   }
   drawDeck() {
     if (!this.panel) return;
@@ -577,7 +656,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     const status = el("small",this.busy ? "Подождите…" : !air.active ? "Эфир выключен" :
       air.paused ? "Пауза" : "В эфире","ma-live");
     info.append(status,el("strong",q.current?.title || (air.active ? "Music Atlas" : "Выберите трек")));
-    const next = q.upcoming[0]?.title;
+    const next = q.continuation()?.title;
     info.append(el("small",next ? "Далее · "+next : q.current?.artist || ""));
     const art=cover(q.current);
     const jump=()=>{ if(q.current?.group && !this.editor) {
@@ -592,14 +671,21 @@ class Player extends foundry.applications.api.ApplicationV2 {
     current.title=q.current?.group ? "Открыть "+q.current.group : "";
     this.$(".ma-deck").classList.toggle("ma-active",air.active && !air.paused);
     this.levels();
+    const mode=el("select",null,"ma-mode");
+    mode.setAttribute("aria-label","После трека");
+    mode.title="Когда закончится трек";
+    for (const [k,v] of modes) mode.add(new Option(v,k,false,q.mode===k));
+    mode.onchange=()=>{q.mode=mode.value; this.changed();};
+    mode.disabled=this.busy;
     this.$(".ma-transport").replaceChildren(
       button("Предыдущий",()=>this.transition("previous"),"previous",null,"",!q.history.length || this.busy),
       button(!air.active ? "Начать очередь" : air.paused ? "Продолжить" : "Пауза",
         ()=>air.active ? this.run(()=>air.pause()) : this.transition("next"),
         !air.active || air.paused ? "play" : "pause",null,"ma-primary",this.busy || !air.active && !q.upcoming.length),
-      button("Следующий",()=>this.transition("next"),"next",null,"",!q.upcoming.length || this.busy),
-      button("Стоп",()=>this.stop(),"stop",null,"",!air.active && !this.busy));
+      button("Следующий",()=>this.transition("next"),"next",null,"",!q.continuation(false) || this.busy),
+      button("Стоп",()=>this.stop(),"stop",null,"",!air.active && !this.busy),mode);
     this.markRows();
+    this.nav?.markAir();
     this.tick();
   }
   async run(fn) {
@@ -629,15 +715,22 @@ class Player extends foundry.applications.api.ApplicationV2 {
   finished(doc) {
     if (doc !== this.air.doc) return;
     if (this.busy) { this.pendingEnd = doc; return; }
-    if (this.q.upcoming.length) this.transition("next");
+    if (this.q.continuation()) this.transition("end");
     else this.stop();
   }
-  transition(action,tracks) {
-    const plan = this.q.plan(action,tracks);
+  startSelection({tracks,...origin}) {
+    return this.transition("start",tracks,origin);
+  }
+  transition(action,tracks,origin) {
+    const plan = this.q.plan(action,tracks,origin);
     if (!plan) return;
     return this.run(async()=>{
-      if (!this.editor) this.preview.stop();
-      await this.air.start(plan.current);
+      if (!this.editor && action!=="end") this.preview.stop();
+      try { await this.air.start(plan.current); }
+      catch(e) {
+        if (action==="end") { await this.air.stop(); this.q.stop(); }
+        throw e;
+      }
       Object.assign(this.q,plan);
       this.qpage = 0;
     });

@@ -15,7 +15,8 @@ export class Navigation {
   mode="home";
   local=false;
   offset=0;
-  cards=0;
+  expanded=new Set();
+  scrolls=new Map();
   constructor(player) {
     this.p=player;
     this.$=player.$;
@@ -25,12 +26,18 @@ export class Navigation {
     const list=k=>Array.isArray(data?.[k]) ? data[k].filter(v=>typeof v==="string") : [];
     this.pins=new Set(list("pins"));
     this.stars=new Set(list("stars"));
-    this.recent=list("recent");
-    this.grid=data?.grid!==false;
+    this.grid=data?.compactTiles===true;
+    this.scopes=new Map((data?.scopes instanceof Array ? data.scopes : []).filter(v=>Array.isArray(v)));
+    const initial=player.catalog.folders.get(data?.last) ?? player.catalog.tree.children.values().next().value;
+    if(initial && initial.path) {
+      this.mode="folder";
+      player.node=initial;
+      player.recursive=!initial.direct.length;
+    }
     this.attach();
   }
   save() {
-    this.p.write(this.key,JSON.stringify({pins:[...this.pins],stars:[...this.stars],recent:this.recent,grid:this.grid}));
+    this.p.write(this.key,JSON.stringify({pins:[...this.pins],stars:[...this.stars],compactTiles:this.grid,scopes:[...this.scopes],last:this.p.node.path}));
   }
   attach() {
     const $=this.$;
@@ -39,7 +46,6 @@ export class Navigation {
       this.p.query=e.target.value;
       if(!this.p.query) this.local=false;
       if(this.p.pane) this.p.settings(false);
-      this.cards=0;
       this.render(this.p.query ? 0 : this.beforeSearch);
     };
     $(".ma-search").onkeydown=e=>{
@@ -58,12 +64,11 @@ export class Navigation {
   clear() {
     this.p.query=this.$(".ma-search").value="";
     this.local=false;
-    this.cards=0;
     this.render(this.beforeSearch);
   }
   snapshot() {
     return {path:this.p.node.path,mode:this.mode,query:this.p.query,recursive:this.p.recursive,
-      cards:this.cards,offset:this.$(".ma-results").scrollTop,local:this.local,beforeSearch:this.beforeSearch};
+      offset:this.$(".ma-results").scrollTop,local:this.local,beforeSearch:this.beforeSearch};
   }
   travel(from,to) {
     if (!from.length) return;
@@ -76,25 +81,26 @@ export class Navigation {
     this.future=[];
     this.show({mode,path});
   }
-  show({mode,path,query="",recursive,offset=0,cards=0,local=false,beforeSearch=0}) {
+  show({mode,path,query="",recursive,offset=0,local=false,beforeSearch=0}) {
     const p=this.p;
     p.node=p.catalog.folders.get(path) ?? p.catalog.tree;
     this.mode=mode==="folder" && !p.node.path ? "home" : mode;
     p.recursive=recursive ?? !p.node.direct.length;
-    this.cards=cards;
     this.local=local;
     this.beforeSearch=beforeSearch;
     p.query=this.$(".ma-search").value=query;
     p.settings(false);
-    if (p.node.path) {
-      this.recent=[p.node.path,...this.recent.filter(x=>x!==p.node.path)].slice(0,8);
-      this.save();
-    }
+    this.save();
     this.render(offset);
   }
   pin(node) {
-    if(this.pins.has(node.path)) this.pins.delete(node.path);
-    else this.pins.add(node.path);
+    if(this.pins.has(node.path)) {
+      this.pins.delete(node.path);
+      this.scopes.delete(node.path);
+    } else {
+      this.pins.add(node.path);
+      this.scopes.set(node.path,node===this.p.node ? this.p.recursive : !node.direct.length);
+    }
     this.save();
     this.render(this.$(".ma-results").scrollTop);
   }
@@ -108,24 +114,131 @@ export class Navigation {
       if(mode==="all") b.append(el("small",count(cat.tree.all.length)));
       box.append(b);
     }
-    const section=(name,paths,symbol)=>{
-      const valid=paths.filter(path=>cat.folders.has(path));
-      if (!valid.length) return;
-      box.append(el("div",name,"ma-kicker"));
-      for(const path of valid) {
-        const node=cat.folders.get(path);
-        const duplicate=valid.some(other=>other!==path && cat.folders.get(other).name===node.name);
-        const title=nice(duplicate ? path.split("/").slice(-2).join(" › ") : node.name);
-        const b=button(title,()=>this.go("folder",path),symbol,title,"ma-nav ma-link");
-        b.title=path;
-        if(!p.query && p.node===node) b.setAttribute("aria-current","page");
-        box.append(b);
-      }
-    };
-    section("Закреплено",[...this.pins],"pin");
-    section("Недавние папки",this.recent.filter(k=>!this.pins.has(k)).slice(0,4),"folder");
-    section("Разделы",[...cat.tree.children.keys()].filter(k=>!this.pins.has(k) && !this.recent.slice(0,4).includes(k)).slice(0,24),"folder");
+    box.append(el("div","Разделы · "+cat.tree.children.size,"ma-kicker"));
+    const root=p.node.path.split("/")[0];
+    for(const node of cat.tree.children.values()) {
+      const b=button(nice(node.name),()=>this.go("folder",node.path),null,nice(node.name),"ma-nav ma-link");
+      b.dataset.path=node.path;
+      b.title=node.name;
+      b.append(el("small",count(node.all.length)));
+      if(root===node.path) b.setAttribute("aria-current","page");
+      box.append(b);
+    }
     box.scrollTop=scroll;
+    if (root!==this.lastRoot) this.reveal(box);
+    this.lastRoot=root;
+    this.shortcuts();
+  }
+  reveal(box) {
+    const b=box.querySelector("[aria-current]");
+    if(!b) return;
+    const view=box.getBoundingClientRect(), rect=b.getBoundingClientRect();
+    if(rect.top<view.top) box.scrollTop+=rect.top-view.top;
+    else if(rect.bottom>view.bottom) box.scrollTop+=rect.bottom-view.bottom;
+  }
+  shortcuts() {
+    const bar=this.$(".ma-shortcuts");
+    bar.replaceChildren();
+    for (const path of this.pins) {
+      const node=this.p.catalog.folders.get(path);
+      if(!node) continue;
+      const recursive=this.scopes.get(path) ?? !node.direct.length;
+      const tracks=recursive ? node.all : node.direct;
+      const group=el("div",null,"ma-scene-link");
+      group.dataset.path=path;
+      const browse=button("Открыть "+path,()=>this.go("folder",path),"folder");
+      const launch=button("Запустить "+path,()=>this.p.startSelection({
+        tracks,group:path,recursive,title:nice(node.name)
+      }),"play",nice(node.name),"",!tracks.length);
+      launch.title="В эфир · "+path+" · "+total(tracks.length)+(recursive ? " с подпапками" : " без подпапок");
+      group.append(browse,launch);
+      bar.append(group);
+    }
+    bar.hidden=!bar.children.length;
+    if (!bar.hidden) bar.prepend(el("small","Сцены"));
+  }
+  branches(matches) {
+    const p=this.p, $=this.$, node=p.node;
+    const box=$(".ma-branches"), list=$(".ma-branch-list");
+    const root=p.catalog.folders.get(node.path.split("/")[0]);
+    const key=matches ? "search" : root?.path;
+    if(this.branchKey && !box.hidden) this.scrolls.set(this.branchKey,list.scrollTop);
+    this.branchKey=key;
+    box.hidden=matches ? !matches.length : !node.path || !root?.children.size;
+    if(box.hidden) return;
+    const head=$(".ma-branch-head");
+    head.replaceChildren(el("strong",matches ? "Найдено" : "Подпапки"),
+      el("small",count(matches?.length ?? root.children.size)),
+      button(this.grid ? "Список папок" : "Плитки папок",()=>{
+        this.grid=!this.grid;
+        this.save();
+        this.branches(matches);
+        this.reveal(list);
+        this.markAir();
+      },this.grid ? "list" : "home"));
+    list.replaceChildren();
+    list.classList.toggle("ma-tiles",this.grid);
+    if(!matches) {
+      let parent="";
+      for(const part of node.path.split("/").slice(0,-1)) {
+        parent=parent ? parent+"/"+part : part;
+        this.expanded.add(parent);
+      }
+    }
+    const add=(n,depth)=>{
+      const row=el("div",null,"ma-branch");
+      row.style.paddingInlineStart=Math.min(depth,6)*10+"px";
+      const expanded=this.expanded.has(n.path);
+      if(!matches && n.children.size) {
+        const toggle=button((expanded ? "Свернуть " : "Раскрыть ")+n.name,()=>{
+          if(expanded) {
+            this.expanded.delete(n.path);
+            if(node.path.startsWith(n.path+"/")) return this.go("folder",n.path);
+          } else this.expanded.add(n.path);
+          this.branches(null);
+          this.markAir();
+        },expanded ? "down" : "right");
+        toggle.setAttribute("aria-expanded",String(expanded));
+        row.append(toggle);
+      }
+      const b=button(nice(n.name),()=>{
+        if(n.children.size && !matches) this.expanded.add(n.path);
+        this.go("folder",n.path);
+      },null,null,"ma-branch-name");
+      b.dataset.path=n.path;
+      b.title=n.path;
+      if(this.grid) b.append(landscape(n.path));
+      const text=el("span",nice(n.name));
+      if(matches && n.name!==n.path) text.append(el("small",nice(n.path.slice(0,n.path.lastIndexOf("/")))));
+      b.append(text,el("small",count(n.all.length)));
+      if(n===node && !matches) b.setAttribute("aria-current","page");
+      row.append(b);
+      list.append(row);
+      if(!matches && expanded) for (const child of n.children.values()) add(child,depth+1);
+    };
+    for(const n of matches ?? root.children.values()) add(n,0);
+    list.style.setProperty("--branch-count",Math.max(1,list.childElementCount));
+    list.scrollTop=this.scrolls.get(key) ?? 0;
+    this.reveal(list);
+  }
+  markAir() {
+    const group=this.p.q.current?.group || this.p.q.source?.group;
+    for(const b of this.p.panel.querySelectorAll("[data-path]")) {
+      b.classList.toggle("ma-sounding",!!group && (group===b.dataset.path || group.startsWith(b.dataset.path+"/")));
+    }
+  }
+  fromFolder(track) {
+    const folder=this.p.catalog.folders.get(track.group);
+    const tracks=folder?.direct.includes(track) ? folder.direct : [track];
+    return {tracks, index:tracks.indexOf(track), group:folder?.path,recursive:false,title:nice(folder?.name || track.title)};
+  }
+  selection(track,shuffle=false) {
+    const p=this.p;
+    if(track && (p.query.trim() || this.mode==="home" || this.mode==="all")) return this.fromFolder(track);
+    const folder=!p.query.trim() && (this.mode==="folder" || this.mode==="all");
+    const title=p.query.trim() ? "Поиск · "+p.query : this.mode==="folder" ? nice(p.node.name) : names[this.mode];
+    return {tracks:shuffle ? shuffled(this.tracks) : this.tracks,index:track ? this.tracks.indexOf(track) : 0,
+      group:folder ? p.node.path : null,recursive:p.recursive || this.mode==="all",title,shuffle};
   }
   trail() {
     const p=this.p, crumbs=this.$(".ma-crumbs");
@@ -182,6 +295,8 @@ export class Navigation {
     } else if(this.mode==="favorites") tracks=tracks.filter(t=>this.stars.has(t.path));
     else if(this.mode==="history") tracks=[...new Set([p.q.current,...p.q.history.slice().reverse()].filter(t=>t && !p.edits.hidden.has(t.path)))];
     this.tracks=tracks;
+    this.branches(searching ? children : null);
+    this.markAir();
     const head=$(".ma-scope");
     head.replaceChildren();
     const heading=el("h2",searching ? "Результаты" : folder ? nice(node.name) : home ? "Медиатека" : names[this.mode]);
@@ -202,46 +317,28 @@ export class Navigation {
       }
     }
     if(searching && node.path) {
-      const local=button("Искать в текущей папке",()=>{this.local=!this.local; this.cards=0; this.render();},
+      const local=button("Искать в текущей папке",()=>{this.local=!this.local; this.render();},
         "folder","В этой папке");
       local.setAttribute("aria-pressed",String(this.local));
       head.append(local);
     }
-    const replace=items=>{
-      if(p.q.upcoming.length && !confirm("Начать воспроизведение и заменить очередь?")) return;
-      p.transition("folder",items);
-    };
     const actions=el("div",null,"ma-actions");
     if(tracks.length && !home) actions.append(
-      button("По порядку",()=>replace(tracks),"play","По порядку","ma-primary"),
-      button("Случайно",()=>replace(shuffled(tracks)),"shuffle","Случайно"),
+      button("По порядку",()=>p.startSelection(this.selection()),"play","По порядку","ma-primary"),
+      button("Случайно",()=>p.startSelection(this.selection(null,true)),"shuffle","Случайно"),
       button("Добавить в очередь",()=>p.enqueue(tracks),"plus","В очередь"));
     if (!home) head.append(actions);
     view.replaceChildren();
-    if(children.length) {
-      const title=el("div",null,"ma-section"+(!home ? " ma-subsection" : ""));
-      title.append(el("h3",home ? "Разделы" : searching ? "Папки" : "Подпапки"),el("small",count(children.length)));
-      const limit=home ? 12 : 6;
-      this.cards=Math.min(this.cards,Math.floor((children.length-1)/limit));
-      if(children.length>limit) {
-        const move=d=>{this.cards+=d; this.render();};
-        title.append(button("Предыдущие папки",()=>move(-1),"left",null,"",!this.cards),
-          el("small",this.cards+1+" / "+Math.ceil(children.length/limit)),
-          button("Следующие папки",()=>move(1),"right",null,"",(this.cards+1)*limit>=children.length));
-      }
-      title.append(button(this.grid ? "Список папок" : "Плитки папок",()=>{
-        this.grid=!this.grid; this.save(); this.render();
-      },this.grid ? "list" : "home"));
-      const grid=el("div",null,this.grid && home ? "ma-grid" : "ma-grid ma-strips");
-      for(const [i,n] of children.slice(this.cards*limit,(this.cards+1)*limit).entries()) grid.append(this.card(n,i,searching));
-      if(home || children.length>limit) view.append(title);
-      view.append(grid);
+    if(home && children.length) {
+      const title=el("div",null,"ma-section");
+      title.append(el("h3","Разделы"),el("small",count(children.length)),
+        button(this.grid ? "Список папок" : "Плитки папок",()=>{
+          this.grid=!this.grid; this.save(); this.render();
+        },this.grid ? "list" : "home"));
+      const grid=el("div",null,this.grid ? "ma-grid" : "ma-grid ma-strips");
+      for(const [i,n] of children.entries()) grid.append(this.card(n,i,false));
+      view.append(title,grid);
     }
-    const legend=el("div",null,"ma-section ma-legend");
-    legend.append(el("h3",home ? "Все треки" : "Треки"));
-    if(home && tracks.length) legend.append(icon("headphones"),el("small","Нажмите на название, чтобы послушать"));
-    else legend.append(icon("headphones"),el("small","Название · слушать только ГМу"));
-    if(tracks.length) view.append(legend);
     this.list=el("div",null,"ma-virtual");
     view.append(this.list);
     if(!tracks.length) {
@@ -272,7 +369,7 @@ export class Navigation {
     const p=this.p, row=el("div",null,"ma-row");
     row.style.top="calc(var(--row) * "+i+")";
     row.track=track;
-    const preview=button("Предпрослушать только ГМу",()=>p.preview.play(track),null,null,"ma-listen");
+    const preview=button("Предпрослушать только ГМу",()=>p.preview.play(track,this.selection(track)),null,null,"ma-listen");
     preview.onkeydown=e=>{
       if(!["ArrowUp","ArrowDown"].includes(e.key) || e.altKey || e.ctrlKey) return;
       e.stopPropagation();
@@ -304,7 +401,7 @@ export class Navigation {
     }
     row.append(star,button("Воспроизвести следующим",()=>p.enqueue([track],true),"top"),
       button("В конец очереди",()=>p.enqueue([track]),"plus"),
-      button("Включить игрокам",()=>p.transition("play",[track]),"play","В эфир","ma-air"));
+      button("Включить игрокам",()=>p.startSelection(this.selection(track)),"play","В эфир","ma-air"));
     return row;
   }
 }

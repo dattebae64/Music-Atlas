@@ -27,7 +27,8 @@ test("large synthetic catalog keeps original order and searches across fields", 
 test("queue duplicate edits, restore, previous, stop and end", () => {
   const tracks = ["a","b","c"].map(id=>({id}));
   const [a,b,c]=tracks, q=new Queue();
-  Object.assign(q,q.plan("folder",[a,b,b,c]));
+  q.upcoming=[a,b,b,c];
+  Object.assign(q,q.plan("next"));
   q.edit(2,0); q.edit(1,null); q.edit(0,-1);
   assert.deepEqual(q.upcoming,[c,b]);
   Object.assign(q,q.plan("next"));
@@ -215,4 +216,43 @@ test("one thousand assignments remain keyed by path on refreshed catalog",()=>{
   const view=organize(index([...rows.reverse(),{file:"new.mp3",folder:"Неожиданное"}],"Music"),state);
   assert.equal(view.folders.get("Ночь").all.length,1000);
   assert.equal(view.folders.get("Неожиданное").all.length,1);
+});
+test("starting in the middle, insert, resume after reload, wrap and stop", () => {
+  const tracks=["a","b","c","d"].map(id=>({id})), extra={id:"extra"};
+  const q=new Queue(), group="Norse/Tavern";
+  Object.assign(q,q.plan("start",tracks,{group,index:2}));
+  assert.equal(q.current,tracks[2]);
+  assert.equal(q.continuation(),tracks[3]);
+  q.upcoming.push(extra);
+  Object.assign(q,q.plan("end"));
+  assert.equal(q.current,extra);
+  const resumed=new Queue();
+  resumed.restore(q.save(),tracks,new Map([[group,{direct:tracks}]]));
+  assert.equal(resumed.continuation(),tracks[3]);
+  Object.assign(resumed,resumed.plan("end"));
+  assert.equal(resumed.continuation(),tracks[0]);
+  resumed.mode="once";
+  assert.equal(resumed.plan("end"),null);
+  resumed.stop();
+  assert.equal(resumed.continuation(),null);
+});
+test("repeat and single do not consume manual inserts, explicit next and previous still work",()=>{
+  const [a,b,c]=["a","b","c"].map(id=>({id})),q=new Queue();
+  Object.assign(q,q.plan("start",[a,b]));
+  q.upcoming=[c];
+  q.mode="single";
+  assert.equal(q.plan("end"),null);
+  q.mode="repeat";
+  Object.assign(q,q.plan("end"));
+  assert.equal(q.current,a);
+  assert.deepEqual(q.upcoming,[c]);
+  assert.deepEqual(q.history,[]);
+  Object.assign(q,q.plan("next"));
+  assert.equal(q.current,c);
+  Object.assign(q,q.plan("previous"));
+  assert.equal(q.current,a);
+  q.mode="loop";
+  Object.assign(q,q.plan("end"));
+  assert.equal(q.current,c);
+  assert.equal(q.continuation(),b);
 });

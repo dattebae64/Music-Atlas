@@ -242,7 +242,7 @@ export class Preview {
   stop() {
     if (!this.audio) return;
     const old = this.audio;
-    this.audio = this.track = null;
+    this.audio = this.track = this.selection = null;
     old.onerror = old.onended = null;
     old.pause();
     old.removeAttribute("src");
@@ -271,13 +271,14 @@ export class Preview {
     }
     throw Error("Эта часть трека пока недоступна для перемотки");
   }
-  async play(track) {
+  async play(track,selection=null) {
     requireGM();
     const toggle = this.track === track;
     this.stop();
     if (toggle) return;
     const audio = this.audio = new Audio(route(track.path));
     this.track = track;
+    this.selection=selection;
     audio.volume = this.volume;
     const fail = e => {
       if (this.audio !== audio) return;
@@ -289,5 +290,55 @@ export class Preview {
     audio.onerror = fail;
     this.refresh();
     try { await audio.play(); } catch (e) { fail(e); }
+  }
+}
+
+// Extra gain in the GM's local Foundry Sound graph. Never modify the shared
+// document, master volume or the gain automation maintained by Foundry.
+export class Monitor {
+  #sound;
+  #node;
+  #remove;
+  #failed;
+  #ratio;
+
+  sync(sound, ratio) {
+    if (this.#sound && this.#sound!==sound) this.release();
+    if (!sound || sound===this.#failed || !sound.playing) return;
+    try {
+      if (!this.#node) {
+        const node=sound.context.createGain();
+        node.gain.value=1;
+        sound.applyEffects([...(sound.effects ?? []),node]);
+        this.#sound=sound;
+        this.#node=node;
+      }
+      clearTimeout(this.#remove);
+      this.#remove=null;
+      if (!sound.effects.includes(this.#node)) sound.applyEffects([...sound.effects,this.#node]);
+      if (ratio!==this.#ratio) this.#node.gain.setTargetAtTime(level(ratio),sound.context.currentTime,0.025);
+      this.#ratio=ratio;
+    } catch {
+      this.release();
+      this.#failed=sound;
+      ui.notifications.warn("Music Atlas · Не удалось приглушить звук на этом устройстве. Эфир не изменён.");
+    }
+  }
+  release(smooth=false) {
+    const node=this.#node, sound=this.#sound;
+    if (!node) return;
+    clearTimeout(this.#remove);
+    this.#ratio=null;
+    if (smooth) {
+      node.gain.setTargetAtTime(1,sound.context.currentTime,0.035);
+      this.#remove=setTimeout(()=>this.release(),180);
+      return;
+    }
+    this.#sound=this.#node=null;
+    node.gain.cancelScheduledValues(0);
+    node.gain.value=1;
+    try {
+      if (sound.effects.includes(node)) sound.applyEffects(sound.effects.filter(n=>n!==node));
+    } catch { /* The Sound may already have disposed of its graph. Gain is neutral. */ }
   }
 }

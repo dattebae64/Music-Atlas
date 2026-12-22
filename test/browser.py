@@ -24,10 +24,20 @@ native={"version":1,"base":"..","tracks":[
      "artist":r["band"],"album":"Вечерние истории","category":"Город",
      "cover":"MusicAtlas/"+r["art"] if r["art"] else None}
     for r in data["entries"]]}
+sections={"version":1,"tracks":[]}
+for n in range(1,31):
+    root="20 Norse" if n==20 else f"{n:02d} Section"
+    for j in range(1,21) if n==20 else [0]:
+        branch={3:"03 Tavern",4:"04 Rest/Deep"}.get(j,f"{j:02d} Theme")
+        folder=f"{root}/{branch}" if j else root
+        for sound in ("abc" if j==3 else "a"):
+            sections["tracks"].append(dict(folder=folder,title=branch+" "+sound,path=f"{folder}/{sound}.wav"))
 def handler(route):
     path = route.request.url.split("?")[0][len(URL):]
     if path == "/_RPG_Sorted/MusicAtlas/catalog.json":
         return route.fulfill(json=native)
+    if path == "/_RPG_Sorted/sections.json":
+        return route.fulfill(json=sections)
     if path == "/_RPG_Sorted/other.json":
         return route.fulfill(json=data)
     if path.startswith(("/_RPG_Sorted/","/My%20Music/")):
@@ -93,7 +103,7 @@ with sync_playwright() as pw:
     click("Обзор",gm.locator(".ma-tree"))
     click("Закрепить Город")
     click("Город",gm.locator(".ma-tree"))
-    click("Ночь",gm.locator(".ma-grid"))
+    click("Ночь",gm.locator(".ma-branch-list"))
     assert gm.locator(".ma-row").count()==1
     search=gm.locator(".ma-search")
     search.fill("На площади")
@@ -103,7 +113,7 @@ with sync_playwright() as pw:
     click("Очистить поиск")
     click("Город",gm.locator(".ma-crumbs"))
     search.fill("ночь")
-    click("Ночь",gm.locator(".ma-grid"))
+    click("Ночь",gm.locator(".ma-branch-list"))
     click("Назад",gm.locator(".ma-history"))
     assert search.input_value()=="ночь"
     click("Очистить поиск")
@@ -160,8 +170,27 @@ with sync_playwright() as pw:
     p.wait_for_function("live.volume===0")
     click("Включить звук эфира")
     p.wait_for_function("live.volume===0.17")
+    gm.evaluate("""window.peak = () => {
+      const meter=app.air.doc.sound.meter, samples=new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(samples);
+      return Math.max(...samples);
+    }""")
+    gm.wait_for_function("peak()>0.001")
+    gm.evaluate("window.beforePreview=peak()")
     click("Предпрослушать только ГМу",row(2))
     gm.wait_for_function("app.preview.audio?.currentTime>0")
+    gm.wait_for_function("app.air.doc.sound.effects[0]?.gain.value<0.17")
+    gm.wait_for_function("peak()<beforePreview*0.18 && peak()>beforePreview*0.12")
+    click("Настройки библиотеки")
+    gm.locator(".ma-duck").select_option("0")
+    gm.wait_for_function("peak()<beforePreview*0.001")
+    assert p.evaluate("!live.paused && live.volume===0.17")
+    gm.locator(".ma-duck").select_option("1")
+    gm.wait_for_function("peak()>beforePreview*0.95")
+    gm.locator(".ma-duck").select_option("0.15")
+    click("Закрыть настройки")
+    click("Перейти к 50%")
+    gm.wait_for_function("app.preview.audio.currentTime>=15")
     slide(".ma-private",0)
     assert gm.evaluate("app.preview.audio.volume===0 && app.air.doc.el.volume===0.17")
     assert p.evaluate("live.src.endsWith('a.wav') && live.volume===0.17")
@@ -179,16 +208,17 @@ with sync_playwright() as pw:
     diff=abs(gm.evaluate("app.air.elapsed")-p.evaluate("live.currentTime"))
     print("Playing seek difference",round(diff,3),"sec")
     assert diff<0.5
-    assert gm.evaluate("app.preview.audio.currentTime<10")
+    assert gm.evaluate("app.preview.audio.currentTime>=15")
     for width in [560,690,760,860,1080]:
         gm.evaluate("w=>app.setPosition({width:w,height:500})",width)
-        gm.wait_for_function("w=>document.querySelector('.ma-folders').hidden===(w<860)",arg=width)
+        gm.wait_for_function("w=>document.querySelector('.ma-folders').hidden===(w<700)",arg=width)
         assert gm.evaluate("""() => ['.ma-toolbar','.ma-preview','.ma-deck','.ma-scope','.ma-row'].every(sel=>{
             const el=document.querySelector(sel);
             return el.scrollWidth<=el.clientWidth+1;
         })"""),width
     gm.evaluate("app.setPosition({width:1080,height:705})")
     click("Остановить предпрослушивание")
+    gm.wait_for_function("!app.air.doc.sound.effects.length")
     click("Пауза")
     p.wait_for_function("live.paused")
     slide(".ma-air-seek",27)
@@ -208,7 +238,7 @@ with sync_playwright() as pw:
     gm.locator("#music-atlas").screenshot(path=str(ROOT/"test/ui.png"))
     assert not gm.locator(".ma-queue").is_visible()
     gm.evaluate("app.setPosition({width:760,height:470})")
-    gm.wait_for_function("document.querySelector('.ma-folders').hidden")
+    gm.wait_for_function("!document.querySelector('.ma-folders').hidden")
     assert not gm.locator(".ma-queue").is_visible()
     visible=gm.evaluate("""() => {
       const v=document.querySelector('.ma-results').getBoundingClientRect();
@@ -223,10 +253,12 @@ with sync_playwright() as pw:
     assert gm.locator(".ma-queue").is_visible()
     click("Скрыть очередь")
     assert not gm.locator(".ma-queue").is_visible()
+    gm.evaluate("app.setPosition({width:600,height:470})")
     click("Разделы")
     assert gm.locator(".ma-folders").is_visible()
     click("Разделы")
     assert not gm.locator(".ma-folders").is_visible()
+    gm.evaluate("app.setPosition({width:760,height:470})")
     click("Компактный режим")
     assert not gm.locator(".ma-work").is_visible()
     assert gm.locator(".ma-transport").is_visible()
@@ -361,6 +393,53 @@ with sync_playwright() as pw:
     assert gm.locator(".ma-row").count()==2
     assert gm.evaluate("scans.length===0")
     assert not any("catalog.json" in url for url in logs[before:])
+    gm.evaluate("app.setPosition({width:1080,height:740})")
+    click("Настройки библиотеки")
+    gm.locator(".ma-root").fill("_RPG_Sorted")
+    gm.locator(".ma-index").fill("sections.json")
+    click("Прочитать каталог")
+    gm.locator(".ma-config").wait_for(state="hidden")
+    tree,branches=gm.locator(".ma-tree"),gm.locator(".ma-branch-list")
+    roots=tree.locator(".ma-link span").all_text_contents()
+    assert len(roots)==30 and roots[19]=="20 Norse",roots
+    click("20 Norse",tree)
+    click("03 Tavern",branches)
+    assert branches.locator(".ma-branch").count()==20
+    assert branches.evaluate("e=>e.clientHeight>0 && e.scrollHeight<=e.clientHeight+1")
+    assert gm.locator(".ma-row").count()==3
+    click("Плитки папок")
+    assert gm.locator(".ma-branch-list.ma-tiles").count()==1
+    click("Список папок")
+    assert gm.locator(".ma-branch-list.ma-tiles").count()==0
+    click("04 Rest",branches)
+    click("Deep",branches)
+    assert branches.locator(".ma-branch").count()==21
+    click("03 Tavern",branches)
+    click("Закрепить папку")
+    assert tree.locator(".ma-link span").all_text_contents()==roots
+    click("Включить игрокам",row(1))
+    p.wait_for_function("!live.paused && live.src.endsWith('b.wav')")
+    click("04 Rest",branches)
+    p.wait_for_function("!live.paused && live.src.endsWith('c.wav')")
+    gm.wait_for_function("!app.busy && app.q.current.title==='03 Tavern c' && app.node.name==='04 Rest'")
+    assert branches.locator(".ma-sounding").inner_text().startswith("03 Tavern")
+    assert branches.locator("[aria-current]").inner_text().startswith("04 Rest")
+    assert tree.locator(".ma-link span").all_text_contents()==roots
+    click("Следующий")
+    p.wait_for_function("!live.paused && live.src.endsWith('/a.wav')")
+    gm.wait_for_function("!app.busy && app.q.current.title==='03 Tavern a' && !app.q.upcoming.length")
+    click("В конец очереди",row(0))
+    click("Следующий")
+    gm.wait_for_function("app.q.current.title==='04 Rest/Deep a' && !app.busy")
+    click("Следующий")
+    gm.wait_for_function("app.q.current.title==='03 Tavern b' && !app.busy")
+    click("Стоп",gm.locator(".ma-deck"))
+    gm.wait_for_function("!app.busy")
+    click("Запустить 20 Norse/03 Tavern")
+    gm.wait_for_function("app.q.current?.title==='03 Tavern a' && !app.busy")
+    assert gm.evaluate("app.node.name==='04 Rest'")
+    click("Стоп",gm.locator(".ma-deck"))
+    gm.wait_for_function("!app.busy")
     assert p.evaluate("scans.length===0")
     assert not any(re.search("catalog|webp|player.mjs|air.mjs|queue.mjs|library.mjs|editor.mjs|ui.mjs|navigation.mjs|absent|My%20Music",url) for url in player)
     assert not errors,errors
