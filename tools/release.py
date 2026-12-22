@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://github.com/dattebae64/Music-Atlas-Updates/releases/"
 MANIFEST = BASE+"latest/download/module.json"
 FILES = ["module.json","scripts/main.mjs","scripts/catalog.mjs","scripts/queue.mjs",
-         "scripts/player.mjs","scripts/air.mjs","styles/player.css"]
+         "scripts/player.mjs","scripts/air.mjs","scripts/library.mjs","scripts/editor.mjs","styles/player.css"]
 
 def validate(raw, blob):
     m=json.loads(raw)

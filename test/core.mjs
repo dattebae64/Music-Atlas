@@ -154,3 +154,65 @@ test("preview seeks only inside available ranges and leaves live audio untouched
   assert.throws(()=>preview.seek(40),/недоступна/);
   assert.equal(preview.audio.currentTime,15);
 });
+
+import {emptyLibrary, organize, scanFolder, compareScan, changeFolder, folderPath} from "../scripts/library.mjs";
+
+test("My Music scans only the chosen folder, handles encoded paths and compares before applying",async()=>{
+  const state=emptyLibrary();
+  state.personal=["My Music/old.mp3"];
+  const calls=[];
+  const files=await scanFolder("My Music",dir=>{
+    calls.push(dir);
+    return dir==="My Music" ?
+      {target:"My%20Music",dirs:["My%20Music/Ночь"],files:["My Music/a.mp3","My Music/list.json"]} :
+      {target:dir,dirs:[],files:["My Music/Ночь/Звук%20%231.WAV","My Music/Ночь/a.webp"]};
+  });
+  assert.deepEqual(calls,["My Music","My Music/Ночь"]);
+  const source=index([{file:"a.mp3"}],"My Music");
+  const diff=compareScan(source,state,files);
+  assert.deepEqual(diff.added,["My Music/Ночь/Звук #1.WAV"]);
+  assert.deepEqual(diff.lost,["My Music/old.mp3"]);
+  assert.equal(diff.duplicates,1);
+  assert.deepEqual(state.personal,diff.lost);
+  for (const bad of [{dirs:[]},{target:"Other",files:[],dirs:[]},
+    {dirs:["Other/Y"],files:[]},{dirs:[],files:["My Music/../a.mp3"]},
+    {dirs:[],files:["My Music/%252e%252e%252fa.mp3"]}])
+    await assert.rejects(scanFolder("My Music",()=>bad));
+  await assert.rejects(scanFolder("My Music",dir=>{
+    if (dir==="My Music") return {files:["My Music/a.mp3"],dirs:["My Music/hidden"]};
+    throw Error("No access");
+  }),/No access/);
+});
+
+test("virtual folder edits preserve files, hidden items, manual sorting and source metadata",()=>{
+  const source=index([{file:"one.mp3",folder:"Город/Ночь"},{file:"two.ogg",folder:"Город"}],"Music");
+  const state=emptyLibrary();
+  state.root="Extra";
+  state.personal=["Extra/A/three.wav"];
+  state.pins=["Город/Ночь"];
+  state.hidden.add("Music/two.ogg");
+  let view=organize(source,state);
+  assert.equal(view.tree.all.length,2);
+  assert.equal(view.folders.get("My Music/A").direct[0].title,"three");
+  assert.throws(()=>folderPath("x/../y"));
+  assert.throws(()=>changeFolder(state,view,"Город","Город/Ночь"));
+  changeFolder(state,view,"Город","Сцена");
+  view=organize(source,state);
+  assert.deepEqual(state.pins,["Сцена/Ночь"]);
+  assert.equal(view.folders.get("Сцена/Ночь").direct[0].path,"Music/one.mp3");
+  assert.equal(source.tree.all[0].group,"Город/Ночь");
+  changeFolder(state,view,"Сцена",null);
+  state.hidden.clear();
+  assert.equal(organize(source,state).folders.get("Неразобранное").direct.length,2);
+  assert.equal(organize(index([{file:"one.mp3"}],"Music"),state).unmatched.size,1);
+});
+
+test("one thousand assignments remain keyed by path on refreshed catalog",()=>{
+  const rows=Array.from({length:1000},(_,i)=>({file:"inbox/"+i+".ogg",folder:"Неожиданное"}));
+  const source=index(rows,"Music");
+  const state=emptyLibrary();
+  for (const track of source.tree.all) state.moves.set(track.path,"Ночь");
+  const view=organize(index([...rows.reverse(),{file:"new.mp3",folder:"Неожиданное"}],"Music"),state);
+  assert.equal(view.folders.get("Ночь").all.length,1000);
+  assert.equal(view.folders.get("Неожиданное").all.length,1);
+});
