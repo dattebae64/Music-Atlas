@@ -31,7 +31,8 @@ export function index(rows, root) {
       const path = base + "/" + file;
       const parts = row.file.split("/");
       const filename = parts.pop();
-      const names = row.folder ? String(row.folder).split("/").filter(Boolean) : parts;
+      const folderPath = Array.isArray(row.folder) ? row.folder.join("/") : row.folder;
+      const names = folderPath ? String(folderPath).split("/").filter(Boolean) : parts;
       if (names.length > 64) throw Error("Слишком много уровней");
       const title = String(row.title || filename.replace(/\.[^.]*$/, ""));
       const artist = String(row.artist || "");
@@ -43,6 +44,7 @@ export function index(rows, root) {
       }
       if (!cover) missing++;
       const track = { id: row.file, path, cover, title, artist, album, group,
+        category: String(row.category || ""),
         key: fold([title, artist, album, group, row.category, row.file].join(" ")) };
       let node = tree;
       node.all.push(track);
@@ -70,4 +72,39 @@ export function importRows(data, map) {
     ["file", "title", "artist", "album", "folder", "cover", "category"].map(key =>
       [key, map[key] && Object.hasOwn(row ?? {}, map[key]) ? row[map[key]] : null])
   ));
+}
+
+// Resolve the native catalog base against the index directory, bounded by the
+// explicitly selected Data root. Individual track paths never allow "..".
+export function nativeRoot(root, file, base) {
+  rootPath(root);
+  encodePath(file);
+  if (base == null || base === "") return root;
+  if (typeof base !== "string") throw Error("Неверная базовая папка каталога");
+  const parts = file.split("/").slice(0, -1);
+  for (const segment of base.split("/")) {
+    if (segment === ".") continue;
+    if (segment === "..") {
+      if (!parts.length) throw Error("Базовая папка выходит за пределы библиотеки");
+      parts.pop();
+    } else {
+      encodePath(segment);
+      parts.push(segment);
+    }
+  }
+  return [root, ...parts].join("/");
+}
+
+export function parseCatalog(data, cfg) {
+  if (!cfg.manual && Array.isArray(data?.tracks) && data.tracks.some(t => typeof t?.path === "string")) {
+    const root = nativeRoot(cfg.root, cfg.file, data.base);
+    const rows = data.tracks.map(t => ({
+      file: t?.path, title: t?.title, artist: t?.artist, album: t?.album,
+      cover: t?.cover, folder: t?.folder || t?.folders, category: t?.category
+    }));
+    return index(rows, root);
+  }
+  const rows = arrays(data).get(cfg.map?.list);
+  if (!rows?.some(row => typeof row?.[cfg.map.file] === "string")) return null;
+  return index(importRows(data, cfg.map), cfg.root);
 }

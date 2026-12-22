@@ -19,10 +19,11 @@ function checkFile(path, signal) {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
       probe.onloadedmetadata = probe.onerror = null;
+      const duration = probe.duration;
       probe.removeAttribute("src");
       probe.load();
       if (reason) reject(Error(reason));
-      else resolve();
+      else resolve(duration);
     }
     signal.addEventListener("abort", cancel, { once: true });
     probe.preload = "metadata";
@@ -32,11 +33,25 @@ function checkFile(path, signal) {
   });
 }
 
+function position(seconds, duration) {
+  if (!Number.isFinite(seconds) || !Number.isFinite(duration) || duration <= 0)
+    throw Error("Длительность трека пока неизвестна");
+  return Math.max(0, Math.min(seconds, duration - 0.05));
+}
+
+function level(value) {
+  if (!Number.isFinite(value)) throw Error("Недопустимая громкость");
+  return Math.max(0, Math.min(1, value));
+}
+
 export class Air {
   doc = null;
   volume = 0.5;
   #unsubscribe;
   #probe;
+  #duration = 0;
+  #volumeTimer;
+  #writing;
   #token = 0;
   constructor(ended, error) {
     this.ended = ended;
@@ -48,7 +63,10 @@ export class Air {
   get elapsed() {
     return this.doc?.playing ? this.doc.sound?.currentTime || 0 : this.doc?.pausedTime || 0;
   }
-  get duration() { return this.doc?.sound?.duration || 0; }
+  get duration() {
+    const duration = this.doc?.sound?.duration;
+    return Number.isFinite(duration) && duration > 0 ? duration : this.#duration;
+  }
   get paused() { return !!this.doc && !this.doc.playing; }
   get active() { return !!this.doc; }
 
@@ -56,8 +74,12 @@ export class Air {
     this.#detach();
     requireGM();
     const doc = this.list?.sounds.find(s => s.getFlag(ID, "live") === true);
-    if (!doc || !(doc.playing || doc.pausedTime > 0)) return null;
+    this.doc = null;
+    this.#duration = 0;
+    if (!doc || !(doc.playing || doc.pausedTime > 0 || doc.getFlag(ID, "paused") === true)) return null;
     this.doc = doc;
+    const duration = doc.getFlag(ID, "duration");
+    if (Number.isFinite(duration)) this.#duration = duration;
     this.volume = doc.volume;
     if (doc.playing) this.#listen();
     return doc.path;
@@ -100,7 +122,8 @@ export class Air {
     control();
     if (game.audio.locked) throw Error("Разблокируйте звук Foundry щелчком в окне игры");
     this.#probe = new AbortController();
-    try { await checkFile(track.path, this.#probe.signal); }
+    let duration;
+    try { duration = await checkFile(track.path, this.#probe.signal); }
     finally { this.#probe = null; }
     control();
     const list = this.list ?? await foundry.documents.Playlist.create({
@@ -113,11 +136,13 @@ export class Air {
     // Fresh document identity prevents a late 'end' from advancing a replacement.
     const [doc] = await list.createEmbeddedDocuments("PlaylistSound", [{
       name: "Music Atlas", path: track.path, volume: this.volume,
-      repeat: false, playing: false, fade: 0, flags: { [ID]: { live: true } }
+      repeat: false, playing: false, fade: 0, flags: { [ID]: { live: true, duration: Number.isFinite(duration) ? duration : 0 } }
     }]);
     this.doc = doc;
+    this.#duration = Number.isFinite(duration) ? duration : 0;
     try {
       await list.playSound(doc);
+      if (doc.volume !== this.volume) this.setVolume(this.volume, true);
       this.#listen();
     } catch (e) {
       await this.stop();
@@ -126,24 +151,75 @@ export class Air {
   }
   async pause() {
     control();
-    if (!this.doc) return;
+    const doc = this.doc;
+    if (!doc) return;
     if (this.paused) {
-      await this.doc.parent.playSound(this.doc);
+      await doc.parent.playSound(doc);
       this.#listen();
     } else {
       this.#detach();
-      try { await this.doc.update({ playing: false, pausedTime: this.elapsed }); }
+      try { await doc.update({ playing: false, pausedTime: this.elapsed, "flags.music-atlas.paused": true }); }
       catch (e) { this.#listen(); throw e; }
     }
   }
-  async setVolume(value) {
+
+  async seek(seconds) {
     control();
-    if (this.doc) await this.doc.update({ volume: value });
-    this.volume = value;
+    const doc = this.doc;
+    if (!doc) return;
+    const target = position(seconds, this.duration);
+    const resume = doc.playing;
+    this.#detach();
+    try {
+      // Commit the offset on the shared document before resuming on every client.
+      // Moving only the GM's Sound would leave players at the previous position.
+      await doc.update({playing: false, pausedTime: target, "flags.music-atlas.paused": !resume});
+      if (resume) await doc.parent.playSound(doc);
+    } finally {
+      if (this.doc === doc && doc.playing) this.#listen();
+    }
   }
+
+  setVolume(value, commit = false) {
+    control();
+    this.volume = level(value);
+    if (!this.doc) return;
+    if (commit) return this.flushVolume();
+    // Coalesce pointer input and serialize writes. Never block the transport UI.
+    this.#volumeTimer ??= setTimeout(() => this.flushVolume(), 90);
+  }
+
+  async flushVolume() {
+    clearTimeout(this.#volumeTimer);
+    this.#volumeTimer = null;
+    if (this.#writing) return this.#writing;
+    const doc = this.doc;
+    if (!doc || this.volume === doc.volume) return;
+    this.#writing = (async () => {
+      let sent;
+      do {
+        sent = this.volume;
+        try {
+          control();
+          await doc.update({volume: sent});
+        } catch (e) {
+          if (this.doc === doc && sent === this.volume) {
+            this.volume = doc.volume;
+            this.error(e.message);
+          }
+        }
+      } while (this.doc === doc && sent !== this.volume && doc.volume !== this.volume);
+    })();
+    try { await this.#writing; }
+    finally { this.#writing = null; }
+  }
+
   async stop() {
     control();
     this.#detach();
+    clearTimeout(this.#volumeTimer);
+    this.#volumeTimer = null;
+    await this.#writing;
     const list = this.list;
     const docs = list?.sounds.filter(s => s.getFlag(ID, "live") === true) ?? [];
     for (const doc of docs) {
@@ -151,6 +227,7 @@ export class Air {
     }
     if (docs.length) await list.deleteEmbeddedDocuments("PlaylistSound", docs.map(d => d.id));
     this.doc = null;
+    this.#duration = 0;
   }
 }
 
@@ -171,6 +248,28 @@ export class Preview {
     old.removeAttribute("src");
     old.load();
     this.refresh();
+  }
+  setVolume(value) {
+    requireGM();
+    this.volume = level(value);
+    if (this.audio) this.audio.volume = this.volume;
+  }
+  get seekable() {
+    const ranges = this.audio?.seekable;
+    return !!ranges?.length && ranges.end(ranges.length - 1) > 0;
+  }
+  seek(seconds) {
+    requireGM();
+    if (!this.audio) return;
+    const target = position(seconds, this.audio.duration);
+    const ranges = this.audio.seekable;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= target && target <= ranges.end(i) && ranges.end(i) > 0) {
+        this.audio.currentTime = target;
+        return;
+      }
+    }
+    throw Error("Эта часть трека пока недоступна для перемотки");
   }
   async play(track) {
     requireGM();

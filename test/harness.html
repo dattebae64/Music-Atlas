@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="UTF-8">
 <link rel="stylesheet" href="/styles/player.css">
-<style>body{background:#080e11;color:white;font:14px sans-serif;margin:0} .window-content{display:flex;height:690px}button{cursor:pointer}</style>
+<style>body{background:#080e11;color:white;font:14px sans-serif;margin:0} #music-atlas{display:flex;flex-direction:column}.window-content{display:flex}button{cursor:pointer}</style>
 <div id="playlist"><div class="directory-header"></div></div>
 <button id="gesture">Звук</button>
 <script type="module">
@@ -23,13 +23,18 @@ window.listen = async function (state) {
   live.volume = state.volume;
   if (!live.paused) return;
   live.currentTime = state.pausedTime ?? 0;
-  try { await live.play(); }
+  try {
+    // Exercise the blocked path on reconnection even if Chromium shares GM activation.
+    if (location.hash === "#locked" && !window.unlocked)
+      throw new DOMException("Gesture required", "NotAllowedError");
+    await live.play();
+  }
   catch(e) { if(e.name==="NotAllowedError") window.blocked=true; else if(e.name!=="AbortError") errors.push(e.message); }
 };
 if (!gm) {
   const recover = () => listen(JSON.parse(localStorage.getItem("mock-state")));
   window.addEventListener("storage",e=>{ if(e.key==="mock-state") recover(); });
-  document.querySelector("#gesture").onclick = recover;
+  document.querySelector("#gesture").onclick = () => { window.unlocked=true; recover(); };
   recover();
 }
 class Playlist {
@@ -44,6 +49,8 @@ class Playlist {
     el.onended = () => sound.dispatchEvent(new Event("end"));
     Object.defineProperties(sound,{duration:{get:()=>el.duration},currentTime:{get:()=>el.currentTime}});
     const doc = {...data,id:++count,el,sound,getFlag:flag,parent:this,async update(patch) {
+      if ("volume" in patch) await new Promise(resolve=>setTimeout(resolve,window.volumeDelay || 0));
+      if ("flags.music-atlas.paused" in patch) this.flags["music-atlas"].paused=patch["flags.music-atlas.paused"];
       Object.assign(this,patch);
       const {playing,path,volume,pausedTime}=this;
       localStorage.setItem("mock-state",JSON.stringify({playing,path,volume,pausedTime}));
@@ -62,12 +69,19 @@ class ApplicationV2 {
   async render() {
     this.element = document.createElement("div");
     this.element.id="music-atlas";
+    this.position ??= {left:0,top:0,width:Math.min(innerWidth,1120),height:Math.min(innerHeight-55,710)};
+    this.setPosition(this.position);
     this.element.innerHTML='<div class="window-content"></div>';
     document.body.append(this.element);
     this._replaceHTML(await this._renderHTML(),this.element.firstChild);
     this.rendered=true;
     this._onRender();
     window.app=this;
+  }
+  setPosition(size){
+    Object.assign(this.position,size);
+    this.element.style.width=this.position.width+"px";
+    this.element.style.height=(this.position.height-34)+"px";
   }
   _onRender(){}
   _onClose(){}

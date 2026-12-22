@@ -72,3 +72,85 @@ test("GM gate and stale events on skip or stop", async () => {
   assert.equal(ended,1);
   assert.equal(list.sounds.length,0);
 });
+
+import {parseCatalog, nativeRoot} from "../scripts/catalog.mjs";
+test("native index: resolves relative base, slash and array folders, artwork and metadata", () => {
+  const cfg={root:"Атлас",file:"MusicAtlas/catalog.json",map:{file:"obsolete",list:"tracks"}};
+  const data={version:1,base:"..",tracks:[
+    {path:"Музыка/01 #.ogg",title:"Полет",folder:"Сцена/Ночь",artist:"Анна",album:"Тень",category:"Город",cover:"MusicAtlas/covers/a.webp"},
+    {path:"2.wav",folders:["Сцена","День"]},
+    {path:"a/../bad.wav"}
+  ]};
+  const {tree,missing,skipped}=parseCatalog(data,cfg);
+  assert.deepEqual([...tree.children.get("Сцена").children.keys()],["Ночь","День"]);
+  assert.equal(tree.all[0].path,encodePath("Атлас/Музыка/01 #.ogg"));
+  assert.equal(tree.all[0].cover,encodePath("Атлас/MusicAtlas/covers/a.webp"));
+  assert.equal(search(tree.all,"ночь полет анна тень город").length,1);
+  assert.equal(missing,1);
+  assert.equal(skipped,1);
+  assert.equal(nativeRoot("Library","v2/Atlas/index.json","../Songs"),"Library/v2/Songs");
+  for (const bad of ["../..","/outside","https://other","%2e%2e","..\\outside"]) {
+    assert.throws(()=>nativeRoot(cfg.root,cfg.file,bad));
+  }
+  assert.equal(parseCatalog({entries:[{track:"z.wav"}]},cfg),null);
+  assert.equal(parseCatalog({entries:[{track:"z.wav"}]},{...cfg,map:{list:"entries",file:"track"}}).tree.all.length,1);
+});
+
+test("volume changes during a slow write retain the last level, even zero",async()=>{
+  const {Air}=await import("../scripts/air.mjs");
+  globalThis.game={user:{isGM:true,id:"gm"},users:{}};
+  const writes=[];
+  const air=new Air(assert.fail,assert.fail);
+  air.doc={volume:0.5,async update({volume}){
+    writes.push(volume);
+    await new Promise(resolve=>setTimeout(resolve,15));
+    this.volume=volume;
+  }};
+  const first=air.setVolume(0.8,true);
+  air.setVolume(0.7);
+  air.setVolume(0,true);
+  await first;
+  assert.deepEqual(writes,[0.8,0]);
+  assert.equal(air.doc.volume,0);
+  assert.equal(air.volume,0);
+});
+
+test("shared seek respects pause and avoids queue advancement on temporary stop",async()=>{
+  const {Air}=await import("../scripts/air.mjs");
+  const sound=Object.assign(new EventTarget(),{duration:200,currentTime:20});
+  const doc={playing:true,sound,volume:0.4,path:"x.wav",getFlag:()=>true,
+    async update(patch){Object.assign(this,patch);sound.dispatchEvent(new Event("end"));}};
+  const list={sounds:[doc],getFlag:()=>true,async playSound(doc){
+    doc.playing=true;
+    sound.currentTime=doc.pausedTime;
+  }};
+  doc.parent=list;
+  globalThis.game={user:{isGM:true,id:"gm"},users:{},playlists:[list]};
+  const air=new Air(assert.fail,assert.fail);
+  air.recover();
+  await air.seek(125);
+  assert.equal(air.elapsed,125);
+  assert.equal(air.paused,false);
+  await air.pause();
+  await air.seek(0);
+  assert.equal(air.paused,true);
+  assert.equal(air.elapsed,0);
+  await assert.rejects(air.seek(NaN));
+});
+
+test("preview seeks only inside available ranges and leaves live audio untouched", async()=>{
+  const {Preview}=await import("../scripts/air.mjs");
+  globalThis.game={user:{isGM:true}};
+  const preview=new Preview(()=>{},assert.fail);
+  const ranges={length:1,start:()=>0,end:()=>0};
+  preview.audio={duration:60,currentTime:4,seekable:ranges};
+  assert.equal(preview.seekable,false);
+  assert.throws(()=>preview.seek(10),/недоступна/);
+  assert.equal(preview.audio.currentTime,4);
+  ranges.end=()=>20;
+  assert.equal(preview.seekable,true);
+  preview.seek(15);
+  assert.equal(preview.audio.currentTime,15);
+  assert.throws(()=>preview.seek(40),/недоступна/);
+  assert.equal(preview.audio.currentTime,15);
+});
