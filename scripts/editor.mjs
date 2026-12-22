@@ -1,3 +1,4 @@
+import {icon,cover} from "./ui.mjs";
 import {fold,search} from "./catalog.mjs";
 import {requireGM} from "./air.mjs";
 import {organize,libraryStore,changeFolder,folderPath,inside,scanFolder,compareScan,dataPath,UNSORTED} from "./library.mjs";
@@ -20,13 +21,6 @@ function action(text,fn,disabled=false,cls="") {
   };
   return b;
 }
-function select(label, options, value, change) {
-  const input=element("select");
-  input.setAttribute("aria-label",label);
-  for (const [key,text] of options) input.add(new Option(text,key,false,key===value));
-  input.onchange=()=>change(input.value);
-  return input;
-}
 function field(name,value,fn) {
   const input=element("input");
   input.placeholder=name;
@@ -39,7 +33,6 @@ function field(name,value,fn) {
 export class Editor {
   tab="Папки";
   path="";
-  dest="";
   query="";
   page=0;
   selected=new Set();
@@ -48,6 +41,7 @@ export class Editor {
   sortPath=null;
   constructor(player) {
     this.player=player;
+    this.path=player.node?.path || "";
     if (player.config.standalone && !player.edits.root) this.tab="My Music";
     this.state=structuredClone(player.edits);
     this.view=player.catalog;
@@ -57,8 +51,8 @@ export class Editor {
       if (!game.user.isGM || this.saving) return;
       if (e.key==="Escape") {
         e.stopPropagation();
-        this.close();
-      } else if (this.tab==="Разбор" && /^[1-9]$/.test(e.key) &&
+        if(this.dialog) this.dismiss(); else this.close();
+      } else if (!this.dialog && this.tab==="Разбор" && /^[1-9]$/.test(e.key) &&
           !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey &&
           !e.target.closest("input,textarea,select,[contenteditable=true]")) {
         const path=this.state.pins[Number(e.key)-1];
@@ -102,7 +96,7 @@ export class Editor {
     this.render();
   }
   render() {
-    const tabs=element("div",null,"ma-edbar");
+    const tabs=element("div",null,"ma-edbar ma-tabs");
     for (const tab of ["Папки","My Music","Разбор","Скрытые"]) {
       tabs.append(action(tab,()=>{
         this.player.preview.stop();
@@ -141,13 +135,94 @@ export class Editor {
     else this.folders();
     this.box.focus({preventScroll:true});
   }
+  dismiss() {
+    this.dialog?.remove();
+    this.dialog=null;
+    for(const node of this.box.children) node.inert=false;
+    this.box.focus({preventScroll:true});
+  }
+  sheet(title) {
+    for(const node of this.box.children) node.inert=true;
+    const overlay=this.dialog=element("div",null,"ma-overlay");
+    const panel=element("div",null,"ma-picker");
+    panel.setAttribute("role","dialog");
+    panel.setAttribute("aria-label",title);
+    const head=element("div",null,"ma-edbar");
+    head.append(element("h3",title),action("Закрыть",()=>this.dismiss(),false,"ma-push"));
+    panel.append(head);
+    overlay.append(panel);
+    this.box.append(overlay);
+    overlay.onclick=e=>{if(e.target===overlay) this.dismiss();};
+    return panel;
+  }
+  // Browse one level at a time or jump straight to any path by typing.
+  picker(title,options,value,change,placeholder) {
+    const trigger=action(placeholder || options.find(([p])=>p===value)?.[1] || title,()=>{
+      const panel=this.sheet(title);
+      const input=field("Найти папку","",()=>{page=0; draw();});
+      input.type="search";
+      const trail=element("div",null,"ma-edbar"), results=element("div",null,"ma-scroll");
+      let branch="",page=0;
+      const allowed=new Map(options);
+      const choose=path=>{
+        trigger.querySelector("span").textContent=allowed.get(path);
+        trigger.value=path;
+        this.dismiss();
+        change(path);
+      };
+      const draw=()=>{
+        const terms=fold(input.value).trim().split(/\s+/);
+        const searching=!!terms[0];
+        const node=this.view.folders.get(branch);
+        const paths=searching ? options.filter(([k])=>terms.every(t=>fold(k.replaceAll("_"," ")).includes(t))).map(([k])=>k)
+          : [...node.children.values()].map(n=>n.path);
+        if(!searching && !branch && allowed.has("")) paths.unshift("");
+        trail.replaceChildren();
+        if(!searching && branch) {
+          trail.append(action("Вверх",()=>{branch=branch.split("/").slice(0,-1).join("/");page=0;draw();}),element("small",branch));
+        }
+        if(paths.length>50) {
+          trail.append(action("Назад",()=>{page--;draw();},page===0),element("small",(page+1)+" / "+Math.ceil(paths.length/50)),
+            action("Дальше",()=>{page++;draw();},(page+1)*50>=paths.length));
+        }
+        results.replaceChildren();
+        for (const path of paths.slice(50*page,50*(page+1))) {
+          const n=this.view.folders.get(path);
+          const row=element("div",null,"ma-edbar");
+          const title=searching ? path : path ? n.name : "Все папки";
+          const select=action(title,()=>choose(path),!allowed.has(path));
+          select.title=path || title;
+          select.prepend(icon("folder"));
+          row.append(select);
+          if(path && n?.children.size) {
+            const into=action("Открыть",()=>{branch=path;input.value="";page=0;draw();});
+            into.append(icon("right"));
+            row.append(into);
+          }
+          results.append(row);
+        }
+        if (!paths.length) results.append(element("p","Таких папок нет"));
+        results.scrollTop=0;
+      };
+      input.onkeydown=e=>{
+        if(e.key==="Enter") results.querySelector("button:not(:disabled)")?.click();
+      };
+      panel.append(input,trail,results);
+      draw();
+      input.focus();
+    },!options.length,"ma-choose");
+    trigger.prepend(icon("folder"));
+    trigger.append(icon("down"));
+    trigger.setAttribute("aria-label",title);
+    trigger.value=value;
+    return trigger;
+  }
   options() {
     return [...this.view.folders.keys()].filter(Boolean).map(p=>[p,p.replaceAll("/"," / ")]);
   }
   folders() {
     const hidden=this.tab==="Скрытые";
     if (!this.view.folders.has(this.path)) this.path="";
-    if (!this.view.folders.has(this.dest)) this.dest="";
     const options=this.options();
     const controls=element("div",null,"ma-edbar");
     const list=element("div",null,"ma-edlist");
@@ -155,7 +230,7 @@ export class Editor {
     const bottom=element("div",null,"ma-edbar");
     if (!hidden) {
       const manage=element("div",null,"ma-edbar");
-      const choose=select("Исходная папка",[["","Все папки"],...options],this.path,p=>{
+      const choose=this.picker("Исходная папка",[["","Все папки"],...options],this.path,p=>{
         this.path=p;
         this.page=0;
         this.selected.clear();
@@ -165,18 +240,26 @@ export class Editor {
         const current=this.path;
         const remove=mode==="remove";
         if (remove && !confirm("Убрать папку вместе с подпапками? Треки останутся в «Неразобранном». Файлы на диске не изменятся.")) return;
-        const value=remove ? "" : prompt(mode==="new" ? "Новая папка или путь через /" : "Новый путь папки",
-          mode==="new" ? (current ? current+"/" : "") : current);
-        if (value==null) return;
-        const to=remove ? null : folderPath(value);
-        this.edit(state=>{
-          if (mode==="new") {
-            if (this.view.folders.has(to)) throw Error("Папка уже существует");
-            state.folders.add(to);
-          } else changeFolder(state,this.view,current,to);
-          this.path=to ?? UNSORTED;
-          this.page=0;
-        });
+        const commit=value=>{
+          const to=remove ? null : folderPath(value);
+          this.edit(state=>{
+            if (mode==="new") {
+              if (this.view.folders.has(to)) throw Error("Папка уже существует");
+              state.folders.add(to);
+            } else changeFolder(state,this.view,current,to);
+            this.path=to ?? UNSORTED;
+            this.page=0;
+            this.dialog=null;
+          });
+        };
+        if (remove) return commit("");
+        const sheet=this.sheet(mode==="new" ? "Новая папка" : "Переименовать папку");
+        const input=field("Путь папки",mode==="new" ? (current ? current+"/" : "") : current,()=>{});
+        const submit=action(mode==="new" ? "Создать" : "Переименовать",()=>commit(input.value),false,"ma-primary");
+        sheet.append(input,element("p","Используйте / для вложенных папок. Файлы останутся на месте."),submit);
+        input.onkeydown=e=>{if(e.key==="Enter") submit.click();};
+        input.focus();
+        input.setSelectionRange(input.value.lastIndexOf("/")+1,input.value.length);
       };
       const fixed=!this.path || this.path==="My Music" || this.path===UNSORTED;
       manage.append(choose,action("+ Папка",()=>editFolder("new")),
@@ -186,23 +269,23 @@ export class Editor {
     const input=field("Найти трек",this.query,v=>{this.query=v; this.page=0; draw();});
     input.type="search";
     this.body.append(controls,tools,list,bottom);
+    tools.classList.add("ma-selection");
     const hide=()=>this.edit(state=>{
       for (const id of this.selected) hidden ? state.hidden.delete(id) : state.hidden.add(id);
     });
-    const target=select("Куда перенести",[["","Куда перенести…"],...options],this.dest,p=>{this.dest=p; refresh();});
-    const move=action("Перенести",()=>this.edit(state=>{
-      for (const id of this.selected) state.moves.set(id,this.dest);
-      state.folders.add(this.dest);
-    }));
+    const move=this.picker("Куда перенести",options,"",dest=>this.edit(state=>{
+      for (const id of this.selected) state.moves.set(id,dest);
+      state.folders.add(dest);
+    }),"Перенести в…");
     const hideButton=action(hidden ? "Вернуть" : "Скрыть",hide);
     const clear=action("Снять выбор",()=>{this.selected.clear(); draw();});
     const counter=element("small");
     const refresh=()=>{
       counter.textContent="Выбрано · "+this.selected.size;
-      move.disabled=!this.selected.size || !this.dest;
+      tools.hidden=!this.selected.size;
       clear.disabled=hideButton.disabled=!this.selected.size;
     };
-    if (!hidden) tools.append(target,move);
+    if (!hidden) tools.append(move);
     tools.append(hideButton,clear,counter);
     const tracks=hidden ? this.view.all.filter(t=>this.state.hidden.has(t.path)) : this.view.folders.get(this.path).all;
     const allButton=action("",()=>{});
@@ -229,7 +312,7 @@ export class Editor {
           else this.selected.delete(track.path);
           refresh();
         };
-        label.append(check,element("strong",track.title),element("small",track.group));
+        label.append(check,cover(track),element("strong",track.title),element("small",track.group));
         row.append(label,action("Прослушать",()=>this.player.preview.play(track)));
         list.append(row);
       }
@@ -288,7 +371,8 @@ export class Editor {
       } finally { scan.disabled=choose.disabled=root.disabled=false; }
     },false,"ma-primary");
     row.append(root,choose,scan);
-    this.body.append(element("h3","My Music · "+this.state.personal.length+" треков"),
+    this.body.classList.add("ma-personal");
+    this.body.append(element("h2","My Music · "+this.state.personal.length+" треков"),
       element("p","Добавьте музыку в папку Foundry Data через проводник. Укажите её здесь и обновите индекс. Будут проверены имена файлов и подпапки только внутри выбранной папки."),row,result);
   }
   sort() {
@@ -297,7 +381,7 @@ export class Editor {
     const origin=this.sortPath;
     const source=element("div",null,"ma-edbar");
     if (origin && !this.view.folders.has(origin)) options.unshift([origin,origin]);
-    source.append(element("small","Разобрать"),select("Папка для разбора",[["","Выберите папку"],...options],origin,p=>{
+    source.append(element("small","Разобрать"),this.picker("Папка для разбора",[["","Выберите папку"],...options],origin,p=>{
       this.sortPath=p; this.skipped=[]; this.player.preview.stop(); this.sort();
     }));
     const rows=origin ? this.view.folders.get(origin)?.all ?? [] : [];
@@ -314,6 +398,7 @@ export class Editor {
       action("Пропустить",()=>{
         this.skipped.push(this.current.path); this.sort(); this.fragment();
       },!this.current));
+    if(this.current) card.prepend(cover(this.current));
     card.append(row);
     const pins=element("div",null,"ma-pins");
     const targets=options.filter(([p])=>!origin || !inside(p,origin));
@@ -325,9 +410,9 @@ export class Editor {
     }
     const add=element("div",null,"ma-edbar");
     const free=targets.filter(([p])=>!this.state.pins.includes(p));
-    const dest=select("Закрепить категорию",free,free[0]?.[0],()=>{});
-    add.append(dest,action("Закрепить",()=>this.edit(s=>s.pins.push(dest.value)),
-      !free.length || this.state.pins.length>=9));
+    const dest=this.picker("Закрепить категорию",free,"",path=>this.edit(s=>s.pins.push(path)),"Закрепить папку");
+    dest.disabled=!free.length || this.state.pins.length>=9;
+    add.append(dest);
     this.body.classList.add("ma-sorting");
     this.body.replaceChildren(source,card,pins,add,element("p","Клавиши 1–9 переносят трек в закреплённую папку. Следующий фрагмент слышит только ГМ."));
     this.box.focus({preventScroll:true});

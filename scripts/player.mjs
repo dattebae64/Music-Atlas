@@ -1,8 +1,10 @@
 import { Editor } from "./editor.mjs";
 import { organize, emptyLibrary, libraryStore } from "./library.mjs";
-import { Queue, shuffled } from "./queue.mjs";
+import {el, icon, button, cover, label} from "./ui.mjs";
+import { Navigation } from "./navigation.mjs";
+import { Queue } from "./queue.mjs";
 import { Air, Preview, requireGM, route } from "./air.mjs";
-import { arrays, parseCatalog, rootPath, search } from "./catalog.mjs";
+import { arrays, parseCatalog, rootPath } from "./catalog.mjs";
 
 const PAGE = 40;
 let app;
@@ -11,69 +13,6 @@ export async function openPlayer() {
   app ??= new Player();
   if (app.rendered) { app.bringToFront(); await app.maximize(); return; }
   await app.render({force: true});
-}
-function el(tag, text, cls) {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  if (cls) node.className = cls;
-  return node;
-}
-const paths = {
-  play:"M6 4v16l13-8z", pause:"M8 5v14M16 5v14", stop:"M5 5h14v14H5z",
-  previous:"M5 5v14M19 5v14L8 12z", next:"M19 5v14M5 5v14l11-7z",
-  headphones:"M3 16v-4a9 9 0 0118 0v4M3 13h4v7H5a2 2 0 01-2-2zM21 13h-4v7h2a2 2 0 002-2z",
-  plus:"M5 12h14M12 5v14", close:"M6 6l12 12M6 18L18 6",
-  folder:"M3 6a1 1 0 011-1h6l2 2h8a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z",
-  queue:"M3 5h18M3 11h10M3 17h8M16 11v9l6-4.5z",
-  settings:"M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z",
-  small:"M3 9h6V3m12 12h-6v6M9 9L3 3m12 12l6 6",
-  large:"M3 9V3h6m12 12v6h-6M3 3l6 6m6 6l6 6",
-  shuffle:"M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-3m4-6c2-2 3-3 5-3h2m-3-3 3 3-3 3",
-  search:"M17 10a7 7 0 11-14 0 7 7 0 0114 0zm-2 5 6 6",
-  right:"M9 6l6 6-6 6", left:"M15 6l-6 6 6 6", down:"M6 9l6 6 6-6", up:"M6 15l6-6 6 6",
-  top:"M5 4h14M6 14l6-6 6 6M12 8v13", note:"M9 17V6l11-3v11M9 17a3 3 0 11-6 0 3 3 0 016 0zm11-3a3 3 0 11-6 0 3 3 0 016 0z"
-};
-function icon(name) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("viewBox","0 0 24 24");
-  svg.setAttribute("aria-hidden","true");
-  svg.classList.add("ma-i", "ma-i-"+name);
-  const path = document.createElementNS(svg.namespaceURI,"path");
-  path.setAttribute("d",paths[name]);
-  svg.append(path);
-  return svg;
-}
-function button(title, fn, symbol, text, cls = "", disabled = false) {
-  const node = el("button", null, cls);
-  node.type = "button";
-  node.title = title;
-  node.setAttribute("aria-label",title);
-  node.disabled = disabled;
-  node.onclick = fn;
-  if (symbol) node.append(icon(symbol));
-  if (text) node.append(el("span",text));
-  return node;
-}
-function cover(track) {
-  const box = el("span", null, "ma-art");
-  box.append(icon("note"));
-  if (track?.cover) {
-    const img = el("img");
-    img.loading = "lazy";
-    img.alt = "";
-    img.onerror = () => img.remove();
-    img.src = route(track.cover);
-    box.append(img);
-  }
-  return box;
-}
-function label(track) {
-  const box = el("div", null, "ma-label");
-  const extra = [track.artist, track.album].filter(Boolean).join(" · ") || track.group || track.category;
-  box.append(el("strong",track.title));
-  if (extra) box.append(el("small",extra));
-  box.title = [...new Set([track.title,extra,track.group].filter(Boolean))].join("\n");
-  return box;
 }
 const time = t => Number.isFinite(t) && t >= 0 ?
   Math.floor(t/60) + ":" + String(Math.floor(t%60)).padStart(2,"0") : "–:––";
@@ -100,8 +39,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
   q = new Queue();
   air = new Air(doc => this.finished(doc), message => { error(message); this.levels(); });
   preview = new Preview(() => this.drawPreview(), error);
-  expanded = new Set([""]);
-  page = 0;
+  nav = null;
   qpage = 0;
   busy = false;
   recursive = false;
@@ -122,31 +60,34 @@ class Player extends foundry.applications.api.ApplicationV2 {
     panel.innerHTML = `
       <div class="ma-toolbar">
         <div class="ma-folders-toggle"></div>
-        <label class="ma-find"><input type="search" class="ma-search" placeholder="Поиск в папке" aria-label="Поиск в папке"></label>
-        <button type="button" class="ma-manage" disabled><span>Медиатека</span></button>
-        <div class="ma-queue-toggle"></div><div class="ma-tools"></div>
+        <div class="ma-history"></div>
+        <div class="ma-crumbs"></div>
+        <div class="ma-find"><input type="search" class="ma-search" aria-label="Поиск по библиотеке" placeholder="Трек, папка, исполнитель"></div>
+        <div class="ma-tools"></div>
       </div>
       <div class="ma-work">
-        <div class="ma-folders ma-side">
-          <div class="ma-heading"><h3>Библиотека</h3><div class="ma-folder-close"></div></div>
+        <nav class="ma-folders ma-side">
           <div class="ma-tree ma-scroll"></div>
-        </div>
+          <button type="button" class="ma-manage" disabled aria-label="Управление"><span>Управление</span></button>
+        </nav>
         <div class="ma-main">
-          <div class="ma-scope"></div><div class="ma-actions"></div>
-          <div class="ma-results ma-scroll"></div><div class="ma-pages"></div>
+          <div class="ma-scope"></div>
+          <div class="ma-results ma-scroll"></div>
         </div>
+        <div class="ma-shade" hidden></div>
         <div class="ma-upcoming ma-side">
           <div class="ma-heading ma-queue-head"></div>
           <div class="ma-queue ma-scroll"></div><div class="ma-qpages"></div>
         </div>
         <div class="ma-config ma-scroll" hidden>
           <div class="ma-heading"><h3>Настройки библиотеки</h3><div class="ma-config-close"></div></div>
-          <p>Укажите папку относительно Foundry Data. Музыка и обложки остаются в ней.</p>
+          <h2>Источник музыки</h2>
+          <p>Путь к папке указывается от Foundry Data. Поля каталога определятся автоматически.</p>
           <div class="ma-path"><label>Папка в Data<input class="ma-root" placeholder="_RPG_Sorted"></label>
             <label>JSON внутри папки<input class="ma-index" placeholder="MusicAtlas/catalog.json"></label>
           </div>
           <div class="ma-config-actions"><button type="button" class="ma-fetch ma-primary">Прочитать каталог</button>
-          <button type="button" class="ma-remap">Настроить поля вручную</button>
+          <button type="button" class="ma-remap">Другой формат JSON</button>
           <button type="button" class="ma-only"><span>Только My Music</span></button></div>
           <div class="ma-status" role="status"></div><div class="ma-mapping"></div>
         </div>
@@ -157,8 +98,11 @@ class Player extends foundry.applications.api.ApplicationV2 {
       <div class="ma-deck">
         <div class="ma-current"></div>
         <div class="ma-center"><div class="ma-transport"></div>${meter("air","Эфир")}</div>
-        <div class="ma-right">${volume("ma-volume","Эфир")}<div class="ma-expand"></div></div>
+        <div class="ma-right"><div class="ma-mute"></div>${volume("ma-volume","Эфир")}<div class="ma-queue-toggle"></div><div class="ma-expand"></div></div>
       </div>`;
+    const toast=el("div",null,"ma-toast");
+    toast.setAttribute("role","status");
+    panel.querySelector(".ma-work").append(toast);
     return panel;
   }
   _replaceHTML(panel, content) {
@@ -182,6 +126,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
         if (!this.panel) return;
         if (latest.revision!==this.edits.revision) this.applyEdits(latest);
         this.settings(false);
+        this.preview.stop();
         this.editor=new Editor(this);
       } catch(e) { error(e.message); }
       finally { this.openingEditor=false; }
@@ -192,22 +137,40 @@ class Player extends foundry.applications.api.ApplicationV2 {
     $(".ma-remap").onclick = () => this.load(true);
     $(".ma-find").prepend(icon("search"));
     $(".ma-search").value = this.query;
-    $(".ma-search").oninput = e => {
-      this.query = e.target.value;
-      this.page = 0;
-      this.drawResults();
-    };
-    $(".ma-folders-toggle").append(button("Папки",()=>this.toggle("folders"),"folder","Папки"));
-    $(".ma-queue-toggle").append(button("Очередь",()=>this.toggle("queue"),"queue","Очередь"));
-    $(".ma-folder-close").append(button("Скрыть папки",()=>this.toggle("folders"),"close"));
+    $(".ma-find").append(button("Очистить поиск",()=>this.nav?.clear(),"close",null,"ma-search-clear"));
+    $(".ma-search-clear").hidden=!this.query;
+    $(".ma-folders-toggle").append(button("Разделы",()=>this.toggle("folders"),"menu"));
+    $(".ma-history").append(button("Назад",null,"left",null,"ma-back",true),button("Вперёд",null,"right",null,"ma-forward",true));
+    $(".ma-manage").prepend(icon("edit"));
+    $(".ma-queue-toggle").append(button("Очередь",()=>this.toggle("queue"),"queue","0"));
+    $(".ma-shade").onclick=()=>this.settings(false);
+    $(".ma-mute").append(button("Выключить звук эфира",()=>{
+      const value=this.air.volume;
+      if(value) this.oldVolume=value;
+      try {
+        this.air.setVolume(value ? 0 : this.oldVolume || 0.5,true);
+        this.write("volume",String(this.air.volume));
+        this.levels();
+      } catch(e) { error(e.message); }
+    },"speaker"));
     $(".ma-tools").append(button("Настройки библиотеки",()=>this.settings(true),"settings"),
       button("Компактный режим",()=>this.compact(true),"small"));
     $(".ma-config-close").append(button("Закрыть настройки",()=>this.settings(false),"close"));
     $(".ma-expand").append(button("Развернуть плеер",()=>this.compact(false),"large"));
     this.panel.onkeydown = e => {
+      if(this.editor) return;
+      if(e.key==="/" && !this.fullSize && $(".ma-config").hidden && !e.target.matches("input,select,textarea")) {
+        e.preventDefault(); e.stopPropagation();
+        $(".ma-search").focus(); return;
+      }
+      if(!this.fullSize && $(".ma-config").hidden && e.altKey && ["ArrowLeft","ArrowRight"].includes(e.key) && !e.target.matches("input,select,textarea")) {
+        e.preventDefault(); e.stopPropagation();
+        $(e.key==="ArrowLeft" ? ".ma-back" : ".ma-forward").click(); return;
+      }
       if (e.key !== "Escape") return;
       if (!$(".ma-config").hidden) this.settings(false);
       else if (this.pane) { this.pane = null; this.layout(); }
+      else if(this.query) this.nav.clear();
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -217,7 +180,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.resize = new ResizeObserver(()=>this.layout());
     this.resize.observe(this.panel);
     this.layout();
-    if (this.catalog) this.drawLibrary();
+    if (this.catalog) this.nav.attach();
     else {
       this.restoreLevels();
       if (cfg?.standalone) this.personalOnly();
@@ -235,6 +198,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     return super.close(options);
   }
   _onClose(options) {
+    if(this.nav) this.nav.offset=this.$(".ma-results").scrollTop;
     this.editor?.close(true);
     clearInterval(this.timer);
     this.resize?.disconnect();
@@ -245,41 +209,49 @@ class Player extends foundry.applications.api.ApplicationV2 {
   }
   layout() {
     if (!this.panel) return;
-    const width = this.panel.clientWidth;
-    const small = width < 820;
-    const overlayQueue = width < 980;
-    const folders = small ? this.pane === "folders" : this.read("folders") !== "hide";
-    const queue = overlayQueue ? this.pane === "queue" : this.read("queue") !== "hide";
-    this.$(".ma-folders").hidden = !folders;
-    this.$(".ma-upcoming").hidden = !queue;
+    const wide=this.panel.clientWidth>=860;
+    const crumbs=this.$(".ma-crumbs");
+    if (this.lastWidth!==this.panel.clientWidth) {
+      this.lastWidth=this.panel.clientWidth;
+      crumbs.scrollLeft=crumbs.scrollWidth;
+    }
+    const folders=wide || this.pane==="folders";
+    const queue=this.pane==="queue";
+    this.$(".ma-folders").hidden=!folders;
+    this.$(".ma-upcoming").hidden=!queue;
+    this.$(".ma-shade").hidden=!queue && (wide || !folders);
     this.$(".ma-folders-toggle button").setAttribute("aria-expanded",String(folders));
     this.$(".ma-queue-toggle button").setAttribute("aria-expanded",String(queue));
     this.element.classList.toggle("ma-compact",!!this.fullSize);
     this.panel.classList.toggle("ma-mini",!!this.fullSize);
+    if (!this.fullSize) this.nav?.window();
   }
   toggle(name) {
-    this.$(".ma-config").hidden = true;
-    if (this.panel.clientWidth < (name === "folders" ? 820 : 980)) {
-      this.pane = this.pane === name ? null : name;
-    } else {
-      this.pane = null;
-      this.write(name,this.read(name) === "hide" ? "show" : "hide");
-    }
+    if (!this.$(".ma-config").hidden) this.settings(false);
+    this.pane=this.pane===name ? null : name;
+    this.$(".ma-toast").classList.remove("shown");
+    this.drawQueue();
     this.layout();
   }
   settings(open) {
     this.pane = null;
     this.$(".ma-config").hidden = !open;
+    this.$(".ma-find").inert=open;
+    this.$(".ma-history").inert=open;
+    this.$(".ma-crumbs").inert=open;
     this.layout();
   }
   compact(enable) {
+    this.settings(false);
     const original = this.fullSize;
+    if(enable) this.expandedScroll=this.$(".ma-results").scrollTop;
     this.fullSize = enable ? {width:this.element.offsetWidth, height:this.element.offsetHeight} : null;
     this.layout();
     const size = enable ? {width:680, height: this.preview.audio ? 200 : 143} : original;
     this.setPosition({...size,
       left:Math.max(0,Math.min(this.position.left,window.innerWidth-size.width)),
       top:Math.max(0,Math.min(this.position.top,window.innerHeight-size.height))});
+    if(!enable) this.nav?.window(this.expandedScroll);
   }
   restoreLevels() {
     for (const [name, channel] of [["volume",this.air],["private",this.preview]]) {
@@ -289,6 +261,10 @@ class Player extends foundry.applications.api.ApplicationV2 {
   }
   levels() {
     if (!this.panel) return;
+    const mute=this.$(".ma-mute button");
+    mute.replaceChildren(icon(this.air.volume ? "speaker" : "muted"));
+    mute.title=this.air.volume ? "Выключить звук эфира" : "Включить звук эфира";
+    mute.setAttribute("aria-label",mute.title);
     for (const [name, channel] of [["volume",this.air],["private",this.preview]]) {
       const input = this.$(".ma-"+name);
       fill(input,channel.volume);
@@ -420,10 +396,10 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.q.upcoming=this.q.upcoming.map(update);
     this.node=catalog.folders.get(this.node?.path) ?? catalog.tree;
     if (!this.node.direct.length) this.recursive=true;
-    this.page=0;
     if (!this.panel) return;
     this.$(".ma-status").textContent=count(catalog.tree.all.length)+" треков · без обложки "+catalog.missing+" · пропущено "+catalog.skipped;
-    this.drawLibrary();
+    if(!this.node.path && this.nav.mode==="folder") this.nav.mode="home";
+    this.nav.render(this.$(".ma-results").scrollTop);
     this.drawQueue();
     this.drawDeck();
   }
@@ -448,7 +424,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.catalog = catalog;
     this.node = catalog.tree;
     this.recursive = true;
-    this.page = this.qpage = 0;
+    this.qpage = 0;
     this.query = this.$(".ma-search").value = "";
     this.queueKey = cfg.standalone ? "queue:personal" : "queue:" + cfg.root + "/" + cfg.file;
     this.q = new Queue();
@@ -462,41 +438,9 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.$(".ma-mapping").replaceChildren();
     this.$(".ma-status").textContent = count(catalog.tree.all.length)+" треков · без обложки "+
       catalog.missing+" · пропущено "+catalog.skipped;
-    this.drawLibrary();
+    this.nav=new Navigation(this);
     this.drawQueue();
     this.drawDeck();
-  }
-  drawLibrary() {
-    const view = this.$(".ma-tree");
-    const before = view.scrollTop;
-    view.replaceChildren();
-    const add = (node,depth) => {
-      const row = el("div",null,"ma-folder");
-      row.style.paddingInlineStart = Math.min(depth,6)*11+"px";
-      const expanded = this.expanded.has(node.path);
-      const toggle = button((expanded ? "Свернуть " : "Раскрыть ")+node.name, () => {
-        if (expanded) this.expanded.delete(node.path); else this.expanded.add(node.path);
-        this.drawLibrary();
-      },expanded ? "down" : "right",null,"",!node.children.size);
-      toggle.setAttribute("aria-expanded",String(expanded));
-      const choose = button(node.path || node.name, () => {
-        this.node = node;
-        this.expanded.add(node.path);
-        this.recursive = !node.direct.length;
-        this.query = this.$(".ma-search").value = "";
-        this.page = 0;
-        this.pane = null;
-        this.layout();
-        this.drawLibrary();
-      },null,node.name.replaceAll("_"," "));
-      row.append(toggle,choose,el("small",count(node.all.length)));
-      row.classList.toggle("selected",node===this.node);
-      view.append(row);
-      if (expanded) for (const child of node.children.values()) add(child,depth+1);
-    };
-    add(this.catalog.tree,0);
-    view.scrollTop = before;
-    this.drawResults();
   }
   paginate(list,field,target,render) {
     const total = Math.max(1,Math.ceil(list.length/PAGE));
@@ -508,45 +452,6 @@ class Player extends foundry.applications.api.ApplicationV2 {
       el("small",(page+1)+" / "+total),button("Дальше",()=>change(1),"right",null,"",page+1>=total));
     return list.slice(page*PAGE,(page+1)*PAGE);
   }
-  drawResults() {
-    const node = this.node;
-    if (!node) return;
-    const select = el("select");
-    select.setAttribute("aria-label","Охват папки");
-    select.add(new Option("Только эта папка ("+count(node.direct.length)+")","direct"));
-    select.add(new Option("Включая подпапки ("+count(node.all.length)+")","all"));
-    select.value = this.recursive ? "all" : "direct";
-    select.onchange = () => { this.recursive = select.value === "all"; this.page=0; this.drawResults(); };
-    const title = el("h2", node.name.replaceAll("_"," "));
-    title.title = node.path || node.name;
-    this.$(".ma-scope").replaceChildren(title,select);
-    const tracks = search(this.recursive ? node.all : node.direct,this.query);
-    const replace = items => {
-      if (this.q.upcoming.length && !confirm("Заменить оставшуюся очередь и начать воспроизведение?")) return;
-      this.transition("folder",items);
-    };
-    this.$(".ma-actions").replaceChildren(
-      button("По порядку",()=>replace(tracks),"play","По порядку","ma-primary",!tracks.length),
-      button("Случайно",()=>replace(shuffled(tracks)),"shuffle","Случайно","",!tracks.length),
-      button("Добавить в очередь",()=>this.enqueue(tracks),"plus","В очередь","",!tracks.length),
-      el("small",count(tracks.length)+" тр."));
-    const view = this.$(".ma-results");
-    view.replaceChildren();
-    if (!tracks.length) view.append(el("p",this.config.standalone && !this.catalog.all.length ?
-      "Откройте «Медиатека → My Music» и выберите папку с музыкой." :
-      "Нет треков. Проверьте охват папки или поиск."));
-    for (const track of this.paginate(tracks,"page",".ma-pages",()=>this.drawResults())) {
-      const row = el("div",null,"ma-row");
-      row.track = track;
-      row.append(cover(track),label(track),
-        button("Предпрослушать только ГМу",()=>this.preview.play(track),"headphones",null,"ma-listen"),
-        button("В конец очереди",()=>this.enqueue([track]),"plus"),
-        button("Включить игрокам",()=>this.transition("play",[track]),"play",null,"ma-play"));
-      view.append(row);
-    }
-    this.markRows();
-    view.scrollTop = 0;
-  }
   markRows() {
     for (const row of this.panel.querySelectorAll(".ma-row")) {
       row.classList.toggle("ma-playing",this.q.current === row.track);
@@ -554,23 +459,32 @@ class Player extends foundry.applications.api.ApplicationV2 {
       const action = row.querySelector(".ma-listen");
       action.setAttribute("aria-pressed",String(listening));
       action.title = listening ? "Остановить предпрослушивание" : "Предпрослушать только ГМу";
+      action.setAttribute("aria-label",action.title);
+      action.setAttribute("aria-description",row.track.title);
     }
   }
-  enqueue(items) {
+  enqueue(items,first=false) {
     if (this.busy) return;
-    this.q.upcoming = this.q.upcoming.concat(items);
+    this.q.upcoming = first ? items.concat(this.q.upcoming) : this.q.upcoming.concat(items);
+    if(first) this.qpage=0;
+    const toast=this.$(".ma-toast");
+    toast.textContent=(first ? "Следующим · " : "В очереди · ")+(items.length===1 ? items[0].title : count(items.length)+" тр.");
+    toast.classList.add("shown");
+    clearTimeout(this.toastTimer);
+    this.toastTimer=setTimeout(()=>toast.classList.remove("shown"),1800);
     this.changed();
   }
   changed() {
     if (this.queueKey) this.write(this.queueKey,this.q.save());
     this.drawDeck();
     this.drawQueue();
+    if(this.panel && this.nav?.mode==="history" && !this.query) this.nav.render();
   }
   drawQueue() {
     if (!this.panel) return;
     const items = this.q.upcoming;
-    this.$(".ma-queue-toggle span").textContent = "Очередь · "+count(items.length);
-    this.$(".ma-queue-head").replaceChildren(el("h3","Очередь"),
+    this.$(".ma-queue-toggle span").textContent = count(items.length);
+    this.$(".ma-queue-head").replaceChildren(el("h3","Очередь · "+count(items.length)),
       button("Очистить",()=>{
         if (this.busy || !confirm("Убрать все треки из очереди? Эфир продолжится.")) return;
         this.q.upcoming = [];
@@ -578,6 +492,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
       },null,"Очистить","ma-clear",!items.length),
       button("Скрыть очередь",()=>this.toggle("queue"),"close"));
     const list = this.$(".ma-queue");
+    if (this.pane!=="queue") {list.replaceChildren(); return;}
     const scroll = list.scrollTop;
     list.replaceChildren();
     if (!items.length) {
@@ -613,11 +528,13 @@ class Player extends foundry.applications.api.ApplicationV2 {
         this.drag = null;
       };
       const actions = el("div",null,"ma-buttons");
-      actions.append(button("Сделать следующим",()=>move(0),"top","Следующим","",!i),
+      actions.append(button("Сделать следующим",()=>move(0),"top",null,"",!i),
         button("Выше",()=>move(i-1),"up",null,"",!i),
         button("Ниже",()=>move(i+1),"down",null,"",i===items.length-1),
         button("Убрать",()=>move(null),"close"));
-      row.append(cover(track),label(track),actions);
+      const listen=button("Прослушать · "+track.title,()=>this.preview.play(track),null,null,"ma-qpreview");
+      listen.append(cover(track),label(track));
+      row.append(icon("grip"),listen,actions);
       list.append(row);
     });
     list.scrollTop = scroll;
@@ -626,10 +543,12 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (!this.panel) return;
     const track = this.preview.track;
     this.$(".ma-preview").hidden = !track;
+    if (track) this.$(".ma-toast").classList.remove("shown");
     this.$(".ma-preview-seek").scrubbing = null;
     this.$(".ma-audition").replaceChildren();
     if (track) this.$(".ma-audition").append(icon("headphones"),label(track),
       button("Остановить предпрослушивание",()=>this.preview.stop(),"close"));
+    if (track && !this.editor) this.$(".ma-audition").append(button("Вывести прослушиваемый трек в эфир",()=>this.transition("play",[track]),"radio","В эфир","ma-air"));
     this.markRows();
     this.tick();
     if (this.fullSize) this.setPosition({height:track ? 200 : 143});
@@ -660,7 +579,17 @@ class Player extends foundry.applications.api.ApplicationV2 {
     info.append(status,el("strong",q.current?.title || (air.active ? "Music Atlas" : "Выберите трек")));
     const next = q.upcoming[0]?.title;
     info.append(el("small",next ? "Далее · "+next : q.current?.artist || ""));
-    this.$(".ma-current").replaceChildren(cover(q.current),info);
+    const art=cover(q.current);
+    const jump=()=>{ if(q.current?.group && !this.editor) {
+      if(this.fullSize) this.compact(false);
+      this.nav.go("folder",q.current.group);
+    }};
+    const current=this.$(".ma-current");
+    current.replaceChildren(art,info);
+    current.onclick=jump;
+    current.tabIndex=q.current?.group ? 0 : -1;
+    current.onkeydown=e=>{if(e.key==="Enter") jump();};
+    current.title=q.current?.group ? "Открыть "+q.current.group : "";
     this.$(".ma-deck").classList.toggle("ma-active",air.active && !air.paused);
     this.levels();
     this.$(".ma-transport").replaceChildren(

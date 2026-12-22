@@ -72,8 +72,42 @@ with sync_playwright() as pw:
     assert not any("catalog" in url for url in logs+player)
     gm.locator(".music-atlas-launch").click()
     gm.wait_for_selector(".ma-row")
-    assert gm.locator(".ma-row").count()==40
-    click("Город")
+    assert 4 <= gm.locator(".ma-row").count() <= 40
+    click("Все треки")
+    row(0).locator(".ma-listen").focus()
+    for _ in range(25): gm.keyboard.press("ArrowDown")
+    assert gm.evaluate("document.activeElement.closest('.ma-row').track.title==='Этюд 21'")
+    assert not gm.evaluate("app.air.active || app.preview.audio")
+    view=gm.locator(".ma-results")
+    view.evaluate("v=>v.scrollTop=v.scrollHeight")
+    gm.wait_for_function("document.querySelector('.ma-virtual').textContent.includes('Этюд 21333')")
+    assert gm.locator(".ma-row").count()<40
+    last=view.evaluate("v=>v.scrollTop")
+    click("В избранное",gm.locator(".ma-row").last)
+    click("Избранное")
+    assert gm.locator(".ma-row").count()==1
+    click("Назад",gm.locator(".ma-history"))
+    assert view.evaluate("v=>v.scrollTop")==last
+    click("Вперёд")
+    assert row(0).locator("strong").inner_text()=="Этюд 21333"
+    click("Обзор",gm.locator(".ma-tree"))
+    click("Закрепить Город")
+    click("Город",gm.locator(".ma-tree"))
+    click("Ночь",gm.locator(".ma-grid"))
+    assert gm.locator(".ma-row").count()==1
+    search=gm.locator(".ma-search")
+    search.fill("На площади")
+    assert row(0).locator("strong").inner_text()=="На площади"
+    click("Искать в текущей папке")
+    assert not gm.locator(".ma-row").count()
+    click("Очистить поиск")
+    click("Город",gm.locator(".ma-crumbs"))
+    search.fill("ночь")
+    click("Ночь",gm.locator(".ma-grid"))
+    click("Назад",gm.locator(".ma-history"))
+    assert search.input_value()=="ночь"
+    click("Очистить поиск")
+    assert gm.evaluate("app.air.active===false && !app.preview.audio")
     assert "21337" in re.sub(r"\s","",gm.locator(".ma-scope select").inner_text())
     assert gm.locator(".ma-scope select").input_value()=="direct"
     gm.locator(".ma-scope select").select_option("all")
@@ -91,13 +125,14 @@ with sync_playwright() as pw:
         }""",value)
     gm.wait_for_function("!document.querySelector('.ma-preview-seek').disabled")
     gm.locator(".ma-private").click(position={"x":35,"y":10})
-    assert gm.evaluate("app.preview.audio.volume>0.05 && app.preview.audio.volume<0.3")
+    assert gm.evaluate("app.preview.audio.volume>0.05 && app.preview.audio.volume<0.4")
     slide(".ma-private",0.11)
     slide(".ma-preview-seek",15)
     assert gm.evaluate("app.preview.audio.volume===0.11 && app.preview.audio.currentTime>=15")
     assert not any(".wav" in s for s in player)
-    click("В конец очереди",row(2))
+    click("Воспроизвести следующим",row(2))
     click("В конец очереди",row(1))
+    click("Очередь")
     queued=gm.locator(".ma-queued")
     queued.nth(1).drag_to(queued.first)
     assert queued.first.locator("strong").inner_text()=="Часы"
@@ -105,6 +140,7 @@ with sync_playwright() as pw:
     assert queued.first.locator("strong").inner_text()=="Полночь"
     click("Сделать следующим",queued.nth(1))
     assert gm.locator(".ma-queued strong").first.inner_text()=="Часы"
+    click("Скрыть очередь")
     click("Включить игрокам",row(0))
     gm.wait_for_function("app.air.active && !app.busy")
     p.wait_for_function("window.blocked || window.live?.currentTime>0")
@@ -115,11 +151,15 @@ with sync_playwright() as pw:
     assert gm.evaluate("app.preview.audio===null")
     gm.evaluate("window.volumeDelay=110")
     gm.locator(".ma-volume").click(position={"x":35,"y":10})
-    p.wait_for_function("live.volume>0.05 && live.volume<0.3")
+    p.wait_for_function("live.volume>0.05 && live.volume<0.4")
     slide(".ma-volume",0.32)
     slide(".ma-volume",0.17)
     p.wait_for_function("live.volume===0.17")
     assert gm.evaluate("app.air.doc.el.volume===0.17 && document.querySelector('.ma-volume').value==='0.17'")
+    click("Выключить звук эфира")
+    p.wait_for_function("live.volume===0")
+    click("Включить звук эфира")
+    p.wait_for_function("live.volume===0.17")
     click("Предпрослушать только ГМу",row(2))
     gm.wait_for_function("app.preview.audio?.currentTime>0")
     slide(".ma-private",0)
@@ -140,6 +180,14 @@ with sync_playwright() as pw:
     print("Playing seek difference",round(diff,3),"sec")
     assert diff<0.5
     assert gm.evaluate("app.preview.audio.currentTime<10")
+    for width in [560,690,760,860,1080]:
+        gm.evaluate("w=>app.setPosition({width:w,height:500})",width)
+        gm.wait_for_function("w=>document.querySelector('.ma-folders').hidden===(w<860)",arg=width)
+        assert gm.evaluate("""() => ['.ma-toolbar','.ma-preview','.ma-deck','.ma-scope','.ma-row'].every(sel=>{
+            const el=document.querySelector(sel);
+            return el.scrollWidth<=el.clientWidth+1;
+        })"""),width
+    gm.evaluate("app.setPosition({width:1080,height:705})")
     click("Остановить предпрослушивание")
     click("Пауза")
     p.wait_for_function("live.paused")
@@ -158,13 +206,16 @@ with sync_playwright() as pw:
     gm.wait_for_function("errors.length===1 && !app.busy")
     assert gm.evaluate("app.q.current.title")=="На площади"
     gm.locator("#music-atlas").screenshot(path=str(ROOT/"test/ui.png"))
-    click("Очередь")
     assert not gm.locator(".ma-queue").is_visible()
-    click("Очередь")
     gm.evaluate("app.setPosition({width:760,height:470})")
     gm.wait_for_function("document.querySelector('.ma-folders').hidden")
     assert not gm.locator(".ma-queue").is_visible()
-    visible=gm.evaluate("document.querySelector('.ma-results').clientHeight/document.querySelector('.ma-row').offsetHeight")
+    visible=gm.evaluate("""() => {
+      const v=document.querySelector('.ma-results').getBoundingClientRect();
+      return [...document.querySelectorAll('.ma-row')].filter(row=>{
+        const r=row.getBoundingClientRect();return r.top>=v.top && r.bottom<=v.bottom;
+      }).length;
+    }""")
     print("Visible rows",visible)
     assert visible>=5
     gm.locator("#music-atlas").screenshot(path=str(ROOT/"test/small.png"))
@@ -172,9 +223,9 @@ with sync_playwright() as pw:
     assert gm.locator(".ma-queue").is_visible()
     click("Скрыть очередь")
     assert not gm.locator(".ma-queue").is_visible()
-    click("Папки")
+    click("Разделы")
     assert gm.locator(".ma-folders").is_visible()
-    click("Папки")
+    click("Разделы")
     assert not gm.locator(".ma-folders").is_visible()
     click("Компактный режим")
     assert not gm.locator(".ma-work").is_visible()
@@ -220,22 +271,28 @@ with sync_playwright() as pw:
     gm.wait_for_selector(".ma-row")
     assert len([url for url in logs if url.endswith("catalog.json")])==before+1
     assert gm.evaluate("app.air.volume===1 && app.preview.volume===0")
+    assert gm.evaluate("app.nav.stars.size===1 && app.nav.pins.has('Город')")
     assert not gm.locator(".ma-config").is_visible()
     assert gm.evaluate("scans.length===0")
     click("Включить игрокам",row(0))
     p.wait_for_function("!live.paused && live.src.endsWith('a.wav')")
     gm.evaluate("app.setPosition({width:760,height:470})")
-    click("Медиатека")
+    if not gm.locator(".ma-folders").is_visible(): click("Разделы")
+    click("Управление")
     editor=gm.locator(".ma-editor")
     def edit(name): click(name,editor)
-    gm.once("dialog",lambda d:d.accept("Сцена"))
+    def select_folder(title,path):
+        editor.get_by_role("button",name=title,exact=True).click()
+        editor.locator(".ma-picker").get_by_label("Найти папку").fill(path)
+        click(path,editor.locator(".ma-picker"))
     edit("+ Папка")
-    editor.get_by_label("Исходная папка").select_option("Город")
+    editor.get_by_label("Путь папки").fill("Сцена")
+    edit("Создать")
+    select_folder("Исходная папка","Город")
     editor.get_by_label("Найти трек").press_sequentially("Полночь")
     assert editor.locator(".ma-edrow").count()==1
     editor.get_by_role("checkbox").first.check()
-    editor.get_by_label("Куда перенести").select_option("Сцена")
-    edit("Перенести")
+    select_folder("Куда перенести","Сцена")
     assert gm.evaluate("app.editor.view.folders.get('Сцена').all.length===1")
     edit("Отменить")
     edit("My Music")
@@ -248,8 +305,7 @@ with sync_playwright() as pw:
     editor.get_by_text("Недоступная папка",exact=False).wait_for()
     assert gm.evaluate("app.editor.state.personal.length===2")
     edit("Разбор")
-    editor.get_by_label("Закрепить категорию").select_option("Сцена")
-    edit("Закрепить")
+    select_folder("Закрепить категорию","Сцена")
     edit("С середины")
     gm.wait_for_function("app.preview.audio?.currentTime>=25")
     gm.locator("#music-atlas").screenshot(path=str(ROOT/"test/sort.png"))
@@ -271,8 +327,9 @@ with sync_playwright() as pw:
     gm.locator(".music-atlas-launch").click()
     gm.wait_for_selector(".ma-row")
     assert gm.evaluate("scans.length===0 && app.catalog.folders.get('Сцена').direct[0].title==='a'")
-    click("Медиатека")
-    editor.get_by_label("Исходная папка").select_option("Сцена")
+    if not gm.locator(".ma-folders").is_visible(): click("Разделы")
+    click("Управление")
+    select_folder("Исходная папка","Сцена")
     editor.get_by_role("checkbox").first.check()
     edit("Скрыть")
     edit("Скрытые")
@@ -305,7 +362,7 @@ with sync_playwright() as pw:
     assert gm.evaluate("scans.length===0")
     assert not any("catalog.json" in url for url in logs[before:])
     assert p.evaluate("scans.length===0")
-    assert not any(re.search("catalog|webp|player.mjs|air.mjs|queue.mjs|library.mjs|editor.mjs|absent|My%20Music",url) for url in player)
+    assert not any(re.search("catalog|webp|player.mjs|air.mjs|queue.mjs|library.mjs|editor.mjs|ui.mjs|navigation.mjs|absent|My%20Music",url) for url in player)
     assert not errors,errors
     print("PASS",len(logs),"GM requests,",len(player),"player requests, no catalog, covers or private preview")
     browser.close()

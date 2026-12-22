@@ -7,6 +7,7 @@ from zipfile import ZipFile
 from io import BytesIO
 
 ROOT=Path(__file__).resolve().parents[1]
+DIST=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"dist"
 sys.path.insert(0,str(ROOT/"tools"))
 from release import BASE, FILES, check
 
@@ -48,7 +49,7 @@ with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server, tempfile.TemporaryD
             with ZipFile(BytesIO(fetch(m["download"]))) as z: z.extractall(target)
             assert json.loads((target/"module.json").read_bytes())==m
             assert (lib/"untouched").read_text()=="test"
-            files["/latest/download/module.json"]=(ROOT/"dist/module.json").read_bytes()
-            files["/"+json.loads(files["/latest/download/module.json"])["download"][len(BASE):]]=(ROOT/"dist/music-atlas.zip").read_bytes()
+            files["/latest/download/module.json"]=(DIST/"module.json").read_bytes()
+            files["/"+json.loads(files["/latest/download/module.json"])["download"][len(BASE):]]=(DIST/"music-atlas.zip").read_bytes()
         print("PASS local HTTP install and update fixture")
     finally: server.shutdown()
