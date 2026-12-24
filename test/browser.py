@@ -116,7 +116,19 @@ with sync_playwright() as pw:
     click("Обзор",gm.locator(".ma-tree"))
     click("Закрепить Город")
     click("Город",gm.locator(".ma-tree"))
+    click("Добавить папку в избранное")
+    click("Избранное")
+    assert gm.evaluate("app.nav.tracks.length") == SIZE
+    click("Город",gm.locator(".ma-grid"))
+    assert gm.evaluate("app.recursive")
     click("Ночь",gm.locator(".ma-branch-list"))
+    click("Добавить папку в избранное")
+    click("Избранное")
+    assert gm.evaluate("app.nav.tracks.length") == SIZE
+    click("Убрать папку из избранного",gm.locator(".ma-card").first)
+    assert gm.evaluate("app.nav.tracks.length===2 && app.nav.stars.size===1")
+    click("Ночь",gm.locator(".ma-grid"))
+    click("Убрать папку из избранного")
     assert gm.locator(".ma-row").count()==1
     search=gm.locator(".ma-search")
     search.fill("На площади")

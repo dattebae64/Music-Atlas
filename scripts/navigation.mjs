@@ -26,6 +26,7 @@ export class Navigation {
     const list=k=>Array.isArray(data?.[k]) ? data[k].filter(v=>typeof v==="string") : [];
     this.pins=new Set(list("pins"));
     this.stars=new Set(list("stars"));
+    this.favoriteFolders=new Set(list("favoriteFolders"));
     this.grid=data?.compactTiles===true;
     this.scopes=new Map((data?.scopes instanceof Array ? data.scopes : []).filter(v=>Array.isArray(v)));
     const initial=player.catalog.folders.get(data?.last) ?? player.catalog.tree.children.values().next().value;
@@ -37,7 +38,7 @@ export class Navigation {
     this.attach();
   }
   save() {
-    this.p.write(this.key,JSON.stringify({pins:[...this.pins],stars:[...this.stars],compactTiles:this.grid,scopes:[...this.scopes],last:this.p.node.path}));
+    this.p.write(this.key,JSON.stringify({pins:[...this.pins],stars:[...this.stars],favoriteFolders:[...this.favoriteFolders],compactTiles:this.grid,scopes:[...this.scopes],last:this.p.node.path}));
   }
   attach() {
     const $=this.$;
@@ -75,11 +76,11 @@ export class Navigation {
     to.push(this.snapshot());
     this.show(from.pop());
   }
-  go(mode,path="") {
+  go(mode,path="",recursive) {
     this.past.push(this.snapshot());
     if (this.past.length>60) this.past.shift();
     this.future=[];
-    this.show({mode,path});
+    this.show({mode,path,recursive});
   }
   show({mode,path,query="",recursive,offset=0,local=false,beforeSearch=0}) {
     const p=this.p;
@@ -261,14 +262,30 @@ export class Navigation {
     this.$(".ma-forward").disabled=!this.future.length;
     this.$(".ma-search-clear").hidden=!p.query;
   }
-  card(node,i,searching) {
+  folderStar(node,cls="") {
+    const saved=this.favoriteFolders.has(node.path);
+    const star=button(saved ? "Убрать папку из избранного" : "Добавить папку в избранное",()=>{
+      if (saved) this.favoriteFolders.delete(node.path);
+      else this.favoriteFolders.add(node.path);
+      this.save();
+      this.render(this.$(".ma-results").scrollTop);
+    },"star",null,cls);
+    star.setAttribute("aria-pressed",String(saved));
+    star.title+=" · "+node.path+" (включая подпапки)";
+    return star;
+  }
+  card(node,i,favorite=false) {
     const box=el("div",null,"ma-card");
-    const open=button(nice(node.name),()=>this.go("folder",node.path),null,null,"ma-open");
+    const open=button(nice(node.name),()=>this.go("folder",node.path,favorite ? true : undefined),null,null,"ma-open");
     open.title=node.path;
     const name=el("strong",nice(node.name));
     const text=el("span",null,"ma-card-text");
-    text.append(name,el("small",searching && node.path!==node.name ? nice(node.path) : total(node.all.length)));
+    text.append(name,el("small",favorite && node.path!==node.name ? nice(node.path) : total(node.all.length)));
     open.append(landscape(node.path,i),text);
+    if (favorite) {
+      box.append(open,this.folderStar(node,"ma-pin"));
+      return box;
+    }
     const pinned=this.pins.has(node.path);
     const pin=button((pinned ? "Открепить " : "Закрепить ")+nice(node.name),()=>this.pin(node),"pin",null,"ma-pin");
     pin.setAttribute("aria-pressed",String(pinned));
@@ -281,6 +298,7 @@ export class Navigation {
     this.trail();
     const view=$(".ma-results"), query=p.query.trim(), searching=!!query;
     const home=this.mode==="home" && !searching;
+    const favorites=this.mode==="favorites" && !searching;
     const folder=this.mode==="folder" && !searching;
     let tracks=cat.tree.all, children=[];
     if(searching) {
@@ -292,7 +310,13 @@ export class Navigation {
     } else if(home || folder) {
       children=[...node.children.values()];
       if(folder) tracks=p.recursive ? node.all : node.direct;
-    } else if(this.mode==="favorites") tracks=tracks.filter(t=>this.stars.has(t.path));
+    } else if(favorites) {
+      children=[...this.favoriteFolders].map(path=>cat.folders.get(path)).filter(Boolean);
+      // Resolve folders against the live index, preserving independent track stars.
+      const paths=new Set(this.stars);
+      for (const child of children) for (const t of child.all) paths.add(t.path);
+      tracks=tracks.filter(t=>paths.delete(t.path));
+    }
     else if(this.mode==="history") tracks=[...new Set([p.q.current,...p.q.history.slice().reverse()].filter(t=>t && !p.edits.hidden.has(t.path)))];
     this.tracks=tracks;
     this.branches(searching ? children : null);
@@ -305,7 +329,7 @@ export class Navigation {
     if(folder) {
       const pin=button(this.pins.has(node.path) ? "Открепить папку" : "Закрепить папку",()=>this.pin(node),"pin");
       pin.setAttribute("aria-pressed",String(this.pins.has(node.path)));
-      head.append(pin);
+      head.append(pin,this.folderStar(node));
       if(node.children.size) {
         const scope=el("select");
         scope.setAttribute("aria-label","Охват папки");
@@ -329,20 +353,20 @@ export class Navigation {
       button("Добавить в очередь",()=>p.enqueue(tracks),"plus","В очередь"));
     if (!home) head.append(actions);
     view.replaceChildren();
-    if(home && children.length) {
+    if((home || favorites) && children.length) {
       const title=el("div",null,"ma-section");
-      title.append(el("h3","Разделы"),el("small",count(children.length)),
+      title.append(el("h3",favorites ? "Избранные папки" : "Разделы"),el("small",count(children.length)),
         button(this.grid ? "Список папок" : "Плитки папок",()=>{
           this.grid=!this.grid; this.save(); this.render();
         },this.grid ? "list" : "home"));
       const grid=el("div",null,this.grid ? "ma-grid" : "ma-grid ma-strips");
-      for(const [i,n] of children.entries()) grid.append(this.card(n,i,false));
+      for(const [i,n] of children.entries()) grid.append(this.card(n,i,favorites));
       view.append(title,grid);
     }
     this.list=el("div",null,"ma-virtual");
     view.append(this.list);
-    if(!tracks.length) {
-      const msg=searching ? "Других совпадений нет" : this.mode==="favorites" ? "Добавьте треки звёздочкой рядом с названием." :
+    if(!tracks.length && !(favorites && children.length)) {
+      const msg=searching ? "Других совпадений нет" : this.mode==="favorites" ? "Нажмите звёздочку рядом с названием папки или трека." :
         this.mode==="history" ? "Здесь появятся треки из эфира." : children.length ? "Откройте подпапку или измените охват." :
         p.config.standalone ? "Добавьте музыку в разделе «Управление → Каталог»." :
         "Откройте «Управление → Каталог» и нажмите «Обновить каталог».";
