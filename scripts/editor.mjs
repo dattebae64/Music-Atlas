@@ -1,7 +1,7 @@
 import {icon,cover} from "./ui.mjs";
 import {fold,search} from "./catalog.mjs";
-import {requireGM} from "./air.mjs";
-import {organize,libraryStore,changeFolder,folderPath,inside,scanFolder,compareScan,compareCatalog,dataPath,UNSORTED} from "./library.mjs";
+import {requireGM,route} from "./air.mjs";
+import {organize,libraryStore,changeFolder,folderPath,inside,scanFolder,compareScan,compareCatalog,dataPath,duplicateGroups,UNSORTED} from "./library.mjs";
 
 function element(tag,text,cls) {
   const node=document.createElement(tag);
@@ -30,8 +30,24 @@ function field(name,value,fn) {
   return input;
 }
 
+// Only initiated by the GM for a specific group. Read one local file at a time.
+async function fileHash(path,signal) {
+  requireGM();
+  if (!crypto.subtle) throw Error("Для сверки откройте Foundry через HTTPS или localhost");
+  const url=new URL(route(path),location.href);
+  if (url.origin!==location.origin) throw Error("Сверка доступна только для файлов Foundry");
+  const response=await fetch(url,{signal,redirect:"error",cache:"no-cache"});
+  if (response.status!==200 || /^(text\/|application\/json)/i.test(response.headers.get("content-type")))
+    throw Error("Файл недоступен · HTTP "+response.status);
+  const data=await response.arrayBuffer();
+  if (!data.byteLength) throw Error("Пустой файл");
+  const digest=await crypto.subtle.digest("SHA-256",data);
+  signal.throwIfAborted();
+  return new Uint8Array(digest).join(",");
+}
+
 export class Editor {
-  tab="Папки";
+  matchBy="title";
   path="";
   query="";
   page=0;
@@ -39,10 +55,14 @@ export class Editor {
   undo=[];
   skipped=[];
   sortPath=null;
-  constructor(player) {
+  get canSwitch() {
+    return this.tab==="Настройки" && !this.undo.length && !this.saving;
+  }
+  constructor(player,tab) {
     this.player=player;
+    this.tab=tab;
+    this.config=player.$(".ma-config");
     this.path=player.node?.path || "";
-    if (player.config.standalone && !player.edits.root) this.tab="My Music";
     this.state=structuredClone(player.edits);
     this.view=player.catalog;
     this.box=element("div",null,"ma-editor");
@@ -65,16 +85,20 @@ export class Editor {
     };
     player.$(".ma-work").append(this.box);
     player.panel.classList.add("ma-editing");
-    for (const node of this.box.parentElement.children) if (node!==this.box) node.inert=true;
+    for (const node of this.box.parentElement.children) if (node!==this.box && node!==this.config) node.inert=true;
     this.render();
   }
   close(force=false) {
     if (!force && (this.saving || this.undo.length && !confirm("Закрыть без сохранения правок?"))) return;
-    this.player.preview.stop();
+    this.comparison?.abort();
+    if (this.tab!=="Настройки") this.player.preview.stop();
+    this.config.hidden=true;
+    this.box.parentElement.append(this.config);
     this.player.panel?.classList.remove("ma-editing");
     for (const node of this.box.parentElement.children) node.inert=false;
     this.box.remove();
     this.player.editor=null;
+    this.player.$(".ma-manage").focus({preventScroll:true});
   }
   async save() {
     this.saving=true;
@@ -96,10 +120,12 @@ export class Editor {
     this.render();
   }
   render() {
+    this.comparison?.abort();
     const tabs=element("div",null,"ma-edbar ma-tabs");
-    for (const tab of ["Папки","Каталог","My Music","Разбор","Скрытые"]) {
-      if (tab==="Каталог" && this.player.config.standalone) continue;
-      tabs.append(action(tab,()=>{
+    for (const tab of ["Настройки","Каталог","My Music","Папки","Дубликаты","Разбор","Скрытые"]) {
+      if (tab==="Каталог" && this.player.config?.standalone) continue;
+      const link=action(tab,()=>{
+        if (this.tab===tab) return;
         this.player.preview.stop();
         this.tab=tab;
         this.selected.clear();
@@ -107,10 +133,23 @@ export class Editor {
         this.query="";
         this.page=0;
         this.render();
-      },false,this.tab===tab ? "ma-primary" : ""));
+      },!this.view && tab!=="Настройки",this.tab===tab ? "ma-primary" : "");
+      if (tab===this.tab) link.setAttribute("aria-current","page");
+      tabs.append(link);
     }
-    tabs.append(action("Закрыть",()=>this.close(),false,"ma-push"));
+    const close=action("Закрыть",()=>this.close(),false,"ma-push");
+    close.setAttribute("aria-label","Закрыть");
+    close.replaceChildren(icon("close"));
+    tabs.append(close);
     this.body=element("div",null,"ma-edbody ma-scroll");
+    const settings=this.tab==="Настройки";
+    this.config.hidden=!settings;
+    this.config.querySelector(".ma-library-fields").disabled=!!this.undo.length;
+    this.config.querySelector(".ma-config-lock").hidden=!this.undo.length;
+    this.body.hidden=settings;
+    this.box.replaceChildren(tabs,this.config,this.body);
+    this.box.focus({preventScroll:true});
+    if (this.canSwitch) return;
     const footer=element("div",null,"ma-edbar");
     const warning=this.view.unmatched.size;
     const message=warning ? "Без совпадений · "+warning : this.undo.length ? "Есть правки" : "Только в этом браузере";
@@ -130,11 +169,12 @@ export class Editor {
       this.player.preview.stop();
       this.render();
     },!this.undo.length),action("Сохранить",()=>this.save(),!this.undo.length,"ma-primary"));
-    this.box.replaceChildren(tabs,this.body,footer);
-    if (this.tab==="My Music" || this.tab==="Каталог") this.scanTab();
+    this.box.append(footer);
+    if (settings) return;
+    if (this.tab==="Дубликаты") this.duplicates();
+    else if (this.tab==="My Music" || this.tab==="Каталог") this.scanTab();
     else if (this.tab==="Разбор") this.sort();
     else this.folders();
-    this.box.focus({preventScroll:true});
   }
   dismiss() {
     this.dialog?.remove();
@@ -324,6 +364,115 @@ export class Editor {
       this.body.scrollTop=0;
     };
     draw();
+  }
+  duplicates() {
+    const controls=element("div",null,"ma-edbar ma-dup-controls");
+    const by=element("select");
+    by.setAttribute("aria-label","Критерий совпадения");
+    for (const [value,name] of [["title","Название"],["artist","Название и исполнитель"],
+        ["file","Имя файла"],["path","Один путь"]]) {
+      by.add(new Option(name,value,false,value===this.matchBy));
+    }
+    by.onchange=()=>{
+      this.matchBy=by.value;
+      this.page=0;
+      this.render();
+    };
+    const groups=duplicateGroups(this.view.tree.all,this.matchBy);
+    const filter=field("Поиск по совпадениям",this.query,value=>{
+      this.query=value;
+      this.page=0;
+      draw();
+    });
+    filter.type="search";
+    const pages=element("div",null,"ma-edbar");
+    const list=element("div",null,"ma-dup-list");
+    controls.append(by,filter,pages);
+    this.body.append(controls,element("p",this.matchBy==="path"
+      ? "Один и тот же файл указан несколько раз. Лишние строки можно убрать в исходном JSON."
+      : "Возможные повторы среди видимых треков. «Сверить файлы» загрузит только эту группу. Скрытие оставит файлы на диске."),list);
+    const draw=()=>{
+      this.comparison?.abort();
+      const matches=this.query.trim() ? groups.filter(g=>search(g,this.query).length) : groups;
+      const size=6, total=Math.max(1,Math.ceil(matches.length/size));
+      this.page=Math.min(this.page,total-1);
+      pages.replaceChildren(element("small","Групп · "+matches.length));
+      if (total>1) pages.append(action("Назад",()=>{this.page--;draw();},!this.page),
+        element("small",(this.page+1)+" / "+total),action("Дальше",()=>{this.page++;draw();},this.page+1===total));
+      list.replaceChildren();
+      for (const group of matches.slice(this.page*size,(this.page+1)*size)) list.append(this.duplicateCard(group));
+      if (!matches.length) list.append(element("p",groups.length ? "По запросу совпадений нет" : "Совпадений по этому критерию нет"));
+      this.body.scrollTop=0;
+    };
+    draw();
+  }
+  duplicateCard(group) {
+    const card=element("section",null,"ma-dup-card");
+    const head=element("div",null,"ma-edbar");
+    const paths=[...new Set(group.map(t=>t.path))];
+    const status=element("small",paths.length===1 ? "Один путь" : "Возможный повтор");
+    status.setAttribute("role","status");
+    const title=this.matchBy==="file" ? decodeURIComponent(paths[0].split("/").pop()) : group[0].title;
+    head.append(element("strong",title),element("small","× "+group.length),status);
+    const labels=new Map();
+    if (paths.length>1) {
+      const check=action("Сверить файлы",async()=>{
+        if (check.dataset.busy) return this.comparison?.abort();
+        if (paths.length>10 && !confirm("Для сверки браузер загрузит файлы этой группы ("+paths.length+"). Продолжить?")) return;
+        this.comparison?.abort();
+        const controller=this.comparison=new AbortController();
+        check.dataset.busy="true";
+        check.firstChild.textContent="Прервать";
+        labels.clear();
+        try {
+          const sets=new Map();
+          for (const [i,path] of paths.entries()) {
+            status.textContent="Проверяю "+(i+1)+" / "+paths.length;
+            const hash=await fileHash(path,controller.signal);
+            if (!sets.has(hash)) sets.set(hash,[]);
+            sets.get(hash).push(path);
+          }
+          let n=0;
+          for (const same of sets.values()) if (same.length>1) {
+            n++;
+            for (const p of same) labels.set(p,"Копия · "+n);
+          }
+          status.textContent=!n ? "Содержимое различается" : sets.size===1 ? "Файлы идентичны" : "Есть точные копии";
+        } catch(e) {
+          status.textContent=controller.signal.aborted ? "Сверка прервана" : e.message;
+        } finally {
+          delete check.dataset.busy;
+          check.firstChild.textContent="Сверить файлы";
+          for (const row of card.querySelectorAll(".ma-dup-row")) row.querySelector("small").textContent=labels.get(row.track.path) ?? "";
+        }
+      },false,"ma-push");
+      head.append(check);
+    }
+    card.append(head);
+    let offset=0;
+    const more=action("Показать ещё",()=>show());
+    const show=()=>{
+      more.remove();
+      for (const t of group.slice(offset,offset+20)) {
+        const row=element("div",null,"ma-dup-row");
+        row.track=t;
+        const info=element("div");
+        info.append(element("strong",[t.title,t.artist,t.album].filter(Boolean).join(" · ")),
+          element("p",decodeURIComponent(t.path)));
+        const listen=action("Прослушать",()=>this.player.preview.play(t));
+        listen.prepend(icon("headphones"));
+        row.append(info,element("small",labels.get(t.path)),listen);
+        if (paths.length>1) row.append(action("Скрыть",()=>{
+          this.player.preview.stop();
+          this.edit(s=>s.hidden.add(t.path));
+        }));
+        card.append(row);
+      }
+      offset+=20;
+      if (offset<group.length) card.append(more);
+    };
+    show();
+    return card;
   }
   scanTab() {
     const catalog=this.tab==="Каталог";

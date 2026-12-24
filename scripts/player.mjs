@@ -76,7 +76,6 @@ class Player extends foundry.applications.api.ApplicationV2 {
       <div class="ma-work">
         <nav class="ma-folders ma-side">
           <div class="ma-tree ma-scroll"></div>
-          <button type="button" class="ma-manage" disabled aria-label="Управление"><span>Управление</span></button>
         </nav>
         <div class="ma-separator" role="separator" aria-label="Ширина разделов" aria-orientation="vertical" tabindex="0"></div>
         <nav class="ma-branches" aria-label="Подпапки" hidden>
@@ -94,13 +93,8 @@ class Player extends foundry.applications.api.ApplicationV2 {
           <div class="ma-program"></div><div class="ma-queue ma-scroll"></div><div class="ma-qpages"></div>
         </div>
         <div class="ma-config ma-scroll" hidden>
-          <div class="ma-heading"><h3>Настройки библиотеки</h3><div class="ma-config-close"></div></div>
-          <label>Эфир у ГМа при предпрослушивании
-            <select class="ma-duck">
-              <option value="0">Тишина</option><option value="0.15">15% обычной громкости</option>
-              <option value="0.4">40% обычной громкости</option><option value="1">Без приглушения</option>
-            </select>
-          </label>
+          <p class="ma-config-lock" hidden>Чтобы сменить библиотеку, сохраните или отмените правки.</p>
+          <fieldset class="ma-library-fields">
           <h2>Каталог музыки</h2>
           <p class="ma-source"></p>
           <div class="ma-path"><label>Папка в Data<input class="ma-root" placeholder="_RPG_Sorted"></label>
@@ -116,6 +110,13 @@ class Player extends foundry.applications.api.ApplicationV2 {
             <p>Копия сохранится в этом браузере. Оставьте исходные пути выше, чтобы сохранить привязку к музыке и правкам.</p>
           </div>
           <div class="ma-mapping"></div>
+          </fieldset>
+          <label>Эфир у ГМа при предпрослушивании
+            <select class="ma-duck">
+              <option value="0">Тишина</option><option value="0.15">15% обычной громкости</option>
+              <option value="0.4">40% обычной громкости</option><option value="1">Без приглушения</option>
+            </select>
+          </label>
         </div>
       </div>
       <div class="ma-shortcuts" hidden></div>
@@ -158,21 +159,6 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.splitters();
     $(".ma-root").value = cfg?.root ?? "_RPG_Sorted";
     $(".ma-index").value = cfg?.file ?? "MusicAtlas/catalog.json";
-    $(".ma-manage").onclick = async () => {
-      if (!this.catalog || this.editor || this.openingEditor) return;
-      this.openingEditor=true;
-      try {
-        requireGM();
-        const latest=await libraryStore(this.editKey);
-        if (!this.panel) return;
-        if (latest.revision!==this.edits.revision) this.applyEdits(latest);
-        this.settings(false);
-        this.preview.stop();
-        this.editor=new Editor(this);
-      } catch(e) { error(e.message); }
-      finally { this.openingEditor=false; }
-    };
-    $(".ma-manage").disabled=!this.catalog;
     $(".ma-fetch").onclick = () => this.load();
     $(".ma-open-file").prepend(icon("folder"));
     $(".ma-open-file").onclick = () => $(".ma-local-file").click();
@@ -189,9 +175,8 @@ class Player extends foundry.applications.api.ApplicationV2 {
     $(".ma-search-clear").hidden=!this.query;
     $(".ma-folders-toggle").append(button("Разделы",()=>this.toggle("folders"),"menu"));
     $(".ma-history").append(button("Назад",null,"left",null,"ma-back",true),button("Вперёд",null,"right",null,"ma-forward",true));
-    $(".ma-manage").prepend(icon("edit"));
     $(".ma-queue-toggle").append(button("Очередь",()=>this.toggle("queue"),"queue","0"));
-    $(".ma-shade").onclick=()=>this.settings(false);
+    $(".ma-shade").onclick=()=>this.closePanes();
     $(".ma-mute").append(button("Выключить звук эфира",()=>{
       const value=this.air.volume;
       if(value) this.oldVolume=value;
@@ -201,23 +186,21 @@ class Player extends foundry.applications.api.ApplicationV2 {
         this.levels();
       } catch(e) { error(e.message); }
     },"speaker"));
-    $(".ma-tools").append(button("Настройки библиотеки",()=>this.settings(true),"settings"),
+    $(".ma-tools").append(button("Управление",()=>this.manage(),"settings","Управление","ma-manage"),
       button("Компактный режим",()=>this.compact(true),"small"));
-    $(".ma-config-close").append(button("Закрыть настройки",()=>this.settings(false),"close"));
     $(".ma-expand").append(button("Развернуть плеер",()=>this.compact(false),"large"));
     this.panel.onkeydown = e => {
       if(this.editor) return;
-      if(e.key==="/" && !this.fullSize && $(".ma-config").hidden && !e.target.matches("input,select,textarea")) {
+      if(e.key==="/" && !this.fullSize && !e.target.matches("input,select,textarea")) {
         e.preventDefault(); e.stopPropagation();
         $(".ma-search").focus(); return;
       }
-      if(!this.fullSize && $(".ma-config").hidden && e.altKey && ["ArrowLeft","ArrowRight"].includes(e.key) && !e.target.matches("input,select,textarea")) {
+      if(!this.fullSize && e.altKey && ["ArrowLeft","ArrowRight"].includes(e.key) && !e.target.matches("input,select,textarea")) {
         e.preventDefault(); e.stopPropagation();
         $(e.key==="ArrowLeft" ? ".ma-back" : ".ma-forward").click(); return;
       }
       if (e.key !== "Escape") return;
-      if (!$(".ma-config").hidden) this.settings(false);
-      else if (this.pane) { this.pane = null; this.layout(); }
+      if (this.pane) { this.pane = null; this.layout(); }
       else if(this.query) this.nav.clear();
       else return;
       e.preventDefault();
@@ -307,22 +290,34 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (!this.fullSize) this.nav?.window();
   }
   toggle(name) {
-    if (!this.$(".ma-config").hidden) this.settings(false);
+    if (this.editor) return;
     this.pane=this.pane===name ? null : name;
     this.$(".ma-toast").classList.remove("shown");
     this.drawQueue();
     this.layout();
   }
-  settings(open) {
-    this.pane = null;
-    this.$(".ma-config").hidden = !open;
-    this.$(".ma-find").inert=open;
-    this.$(".ma-history").inert=open;
-    this.$(".ma-crumbs").inert=open;
+  closePanes() {
+    this.pane=null;
     this.layout();
   }
+  manage(tab="Настройки") {
+    if (this.editor) return;
+    requireGM();
+    this.closePanes();
+    const editor=this.editor=new Editor(this,tab);
+    if (!this.catalog) return;
+    // Refresh edits from other windows without blocking access to connection settings.
+    libraryStore(this.editKey).then(latest=>{
+      if (this.editor!==editor || editor.saving || editor.undo.length || latest.revision===this.edits.revision) return;
+      this.applyEdits(latest);
+      editor.state=structuredClone(latest);
+      editor.view=this.catalog;
+      editor.selected.clear();
+      editor.render();
+    }).catch(e=>error(e.message));
+  }
   compact(enable) {
-    this.settings(false);
+    this.closePanes();
     const original = this.fullSize;
     if(enable) this.expandedScroll=this.$(".ma-results").scrollTop;
     this.fullSize = enable ? {width:this.element.offsetWidth, height:this.element.offsetHeight} : null;
@@ -395,7 +390,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
       const cfg={standalone:true,root:this.$(".ma-root").value.trim(),file:this.$(".ma-index").value.trim()};
       await this.accept({tree:{all:[]},skipped:0},cfg);
       if (open && this.panel) {
-        this.$(".ma-manage").click();
+        this.manage("My Music");
       }
     } catch(e) { error(e.message); }
   }
@@ -466,19 +461,19 @@ class Player extends foundry.applications.api.ApplicationV2 {
       else this.mapFields(data,cfg,blob,!!upload);
     } catch (e) {
       if (controller.signal.aborted) return;
-      this.settings(true);
+      this.manage();
       $(".ma-status").textContent = e.message;
       if (!this.catalog) this.empty();
     }
   }
   empty() {
-    this.$(".ma-results").replaceChildren(button("Настроить каталог",()=>this.settings(true),"settings","Настроить каталог"));
+    this.$(".ma-results").replaceChildren(button("Настроить каталог",()=>this.manage(),"settings","Настроить каталог"));
   }
   mapFields(data,cfg,blob,remember) {
     const lists = arrays(data);
     if (!lists.size) throw Error("Требуется JSON со списком записей на верхнем уровне");
     const box = this.$(".ma-mapping");
-    this.settings(true);
+    this.manage();
     if (!this.catalog) this.empty();
     this.$(".ma-status").textContent = "Выберите поля. Пути аудио и WebP считаются от папки в Data.";
     const select = (name,keys,value) => {
@@ -535,7 +530,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
       ui.notifications.warn("Music Atlas · Локальные правки недоступны, открыт исходный каталог");
     }
     if (request?.signal.aborted || !this.panel) return;
-    if (this.editor) throw Error("Сначала закройте медиатеку");
+    if (this.editor && !this.editor.canSwitch) throw Error("Сначала сохраните или отмените правки медиатеки");
     const catalog=organize(source,edits);
     if (this.busy || this.air.active && this.catalog) throw Error("Сначала остановите эфир");
     requireGM();
@@ -543,14 +538,14 @@ class Player extends foundry.applications.api.ApplicationV2 {
       try { await catalogCopy(editKey,blob); }
       catch { throw Error("Браузер не смог сохранить копию. Проверьте доступ к хранилищу и свободное место."); }
       if (request?.signal.aborted || !this.panel) return;
-      if (this.editor || this.busy || this.air.active && this.catalog) throw Error("Закройте медиатеку и остановите эфир");
+      if (this.editor && !this.editor.canSwitch || this.busy || this.air.active && this.catalog) throw Error("Закройте медиатеку и остановите эфир");
     }
+    this.editor?.close(true);
     this.preview.stop();
     this.catalogBlob=blob;
     this.source=source;
     this.edits=edits;
     this.editKey=editKey;
-    this.$(".ma-manage").disabled=false;
     this.catalog = catalog;
     this.node = catalog.tree;
     this.recursive = true;
@@ -566,7 +561,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.config = cfg;
     this.write("config",JSON.stringify(cfg));
     this.showSource();
-    this.settings(false);
+    this.closePanes();
     this.$(".ma-mapping").replaceChildren();
     this.$(".ma-status").textContent = count(catalog.tree.all.length)+" треков · без обложки "+
       catalog.missing+" · пропущено "+catalog.skipped;

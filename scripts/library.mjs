@@ -8,6 +8,35 @@ export const emptyLibrary = () => ({
   moves:new Map(), hidden:new Set(), pins:[]
 });
 
+// Fuzzy keys only suggest candidates. Keep the actual Data path case-sensitive.
+function duplicateName(value) {
+  const name=fold(value).trim().replace(/[_–—]+/g," ").replace(/\s+/g," ");
+  return name.replace(/^\d{1,3}[ .-]+(?=\p{L})/u,"")
+    .replace(/(?:\s*\(\d+\)|\s+(?:-\s*)?(?:copy|копия)(?:\s+\d+)?)+$/u,"").trim() || name;
+}
+
+export function duplicateGroups(tracks,by="title") {
+  const buckets=new Map();
+  for (const t of tracks) {
+    let key;
+    if (by==="path") key=t.path;
+    else if (by==="file") key=duplicateName(decodeURIComponent(t.path.split("/").pop()).replace(/\.[^.]+$/,""));
+    else {
+      key=duplicateName(t.title);
+      if (by==="artist") {
+        if (!key || !t.artist.trim()) continue;
+        key=fold(t.artist).trim()+"\0"+key;
+      }
+    }
+    if (!key) continue;
+    if (!buckets.has(key)) buckets.set(key,[]);
+    buckets.get(key).push(t);
+  }
+  const order=new Intl.Collator("ru",{numeric:true});
+  return [...buckets.values()].filter(g=>g.length>1)
+    .sort((a,b)=>b.length-a.length || order.compare(a[0].title,b[0].title));
+}
+
 export function folderPath(value) {
   const parts = value.split("/").map(s=>s.trim());
   if (parts.length > 64 || parts.some(p=>!p || /^\.{1,2}$/.test(p) || /[\\\x00-\x1f]/.test(p)))

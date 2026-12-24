@@ -45,7 +45,7 @@ export class Navigation {
       if(!this.p.query) this.beforeSearch=$(".ma-results").scrollTop;
       this.p.query=e.target.value;
       if(!this.p.query) this.local=false;
-      if(this.p.pane) this.p.settings(false);
+      if(this.p.pane) this.p.closePanes();
       this.render(this.p.query ? 0 : this.beforeSearch);
     };
     $(".ma-search").onkeydown=e=>{
@@ -89,7 +89,7 @@ export class Navigation {
     this.local=local;
     this.beforeSearch=beforeSearch;
     p.query=this.$(".ma-search").value=query;
-    p.settings(false);
+    p.closePanes();
     this.save();
     this.render(offset);
   }

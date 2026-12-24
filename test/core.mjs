@@ -156,7 +156,38 @@ test("preview seeks only inside available ranges and leaves live audio untouched
   assert.equal(preview.audio.currentTime,15);
 });
 
-import {emptyLibrary, organize, scanFolder, compareScan, compareCatalog, changeFolder, folderPath} from "../scripts/library.mjs";
+import {emptyLibrary, organize, scanFolder, compareScan, compareCatalog, changeFolder, folderPath, duplicateGroups} from "../scripts/library.mjs";
+
+test("duplicate candidates keep versions and identities distinct, with an explicit artist filter",()=>{
+  const rows=index([
+    {file:"A/01 ПОЛЁТ.mp3",title:"01. ПОЛЁТ",artist:"DJ"},
+    {file:"B/Полет - копия (2).ogg",title:"Полет (1)",artist:"dj"},
+    {file:"C/other.wav",title:"Полет",artist:"Other"},
+    {file:"D/other.wav",title:"Полет (Live)",artist:"DJ"},
+    {file:"D/Other.wav",title:"Полет 2"},
+    {file:"D/other.wav",title:"Вечер"},
+  ],"Music").tree.all;
+  const [a,b,c,d,e,f]=rows;
+  assert.deepEqual(duplicateGroups(rows),[[a,b,c]]);
+  assert.deepEqual(duplicateGroups(rows,"artist"),[[a,b]]);
+  assert.deepEqual(duplicateGroups(rows,"file"),[[c,d,e,f],[a,b]]);
+  assert.deepEqual(duplicateGroups(rows,"path"),[[d,f]]);
+  assert.deepEqual(rows,[a,b,c,d,e,f]);
+});
+
+test("duplicates span catalog, additions and My Music, respecting hidden paths",()=>{
+  const source=index([{file:"a.mp3",title:"Белая ночь"}],"Music");
+  const state=emptyLibrary();
+  state.root="Extra";
+  state.personal=["Extra/Белая_ночь (2).wav"];
+  state.additions=["Music/БЕЛАЯ НОЧЬ.ogg"];
+  const groups=()=>duplicateGroups(organize(source,state).tree.all);
+  assert.equal(groups()[0].length,3);
+  state.hidden.add(encodePath(state.personal[0]));
+  assert.equal(groups()[0].length,2);
+  state.hidden.add(encodePath(state.additions[0]));
+  assert.deepEqual(groups(),[]);
+});
 
 test("catalog scan uses the native base and deduplicates hidden, personal and imported paths",async()=>{
   const cfg={root:"Атлас",file:"Index/catalog.json"};

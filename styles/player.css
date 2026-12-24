@@ -53,13 +53,13 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-main,.ma-side { display:flex; flex-direction:column; min-height:0 }
   .ma-side { flex:none; background:#10151d; width:clamp(188px,20%,235px); padding:16px 10px 12px; border-right:1px solid var(--line) }
   .ma-tree { overflow-x:hidden }
-  .ma-nav,.ma-manage { width:100%; justify-content:start; text-align:left; gap:11px; height:38px; color:#c6d0df; background:none; margin-bottom:2px }
+  .ma-nav { width:100%; justify-content:start; text-align:left; gap:11px; height:38px; color:#c6d0df; background:none; margin-bottom:2px }
   .ma-nav small { margin-left:auto; font-size:11px; flex:none }
   .ma-nav[aria-current] { color:var(--accent); background:var(--tint); font-weight:650 }
   .ma-kicker { padding:21px 10px 9px; color:var(--dim); font-size:10px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase }
   .ma-link { height:32px; font-weight:450 }
   .ma-link .ma-i { color:#91a7bc; width:15px }
-  .ma-manage { margin:10px 0 0; background:#1d2735 }
+  .ma-tools .ma-manage { background:transparent; color:var(--muted); gap:6px; padding:0 7px }
   .ma-main { flex:1; background:linear-gradient(160deg,#1b2635,transparent 58%) }
   .ma-scope { padding:15px 22px 9px; flex-wrap:wrap; gap:6px; flex:none }
   .ma-scope h2 { max-width:67%; margin-right:4px }
@@ -155,8 +155,11 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   &.ma-mini :is(.ma-toolbar,.ma-work,.ma-queue-toggle),&.ma-editing .ma-toolbar { display:none }
   &.ma-mini .ma-expand { display:block }
   &.ma-mini .ma-deck { flex:1 }
-  .ma-config { position:absolute; z-index:4; inset:0; background:var(--bg); padding:16px max(20px,calc((100% - 650px)/2)) }
-  .ma-config .ma-heading { border-bottom:1px solid var(--line); padding-bottom:10px }
+  .ma-config { border-top:1px solid var(--line); padding:8px max(10px,calc((100% - 650px)/2)) 20px }
+  .ma-library-fields { padding:0; margin:0; border:0 }
+  .ma-library-fields:disabled { opacity:.5 }
+  .ma-config p.ma-config-lock { color:var(--accent); margin-top:8px }
+  .ma-config > label { border-top:1px solid var(--line); padding-top:14px }
   .ma-config h2 { margin:15px 0 7px }
   .ma-path,.ma-mapping { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0; align-items:end }
   .ma-config label { display:block; color:var(--muted); font-size:12px }
@@ -273,6 +276,22 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-row button.ma-locate { color:var(--dim) }
   .ma-row .ma-air { border-radius:7px }
   .ma-tabs { gap:3px }
+  &.ma-editing .ma-queue-toggle { display:none }
+  .ma-dup-controls { position:sticky; top:0; background:#182331; border-radius:9px; padding:7px; z-index:1 }
+  .ma-dup-controls select { max-width:205px }
+  .ma-dup-list { display:grid; gap:12px; padding-bottom:5px }
+  .ma-dup-card { background:var(--surface); border-radius:10px; border:1px solid var(--line); overflow:hidden }
+  .ma-dup-card > .ma-edbar { background:#202c3b; padding:6px 12px; min-height:40px }
+  .ma-dup-card > .ma-edbar strong { max-width:45%; color:var(--accent) }
+  .ma-dup-card button { height:28px; font-size:12px }
+  .ma-dup-card > .ma-edbar button { color:var(--ink); background:#314257 }
+  .ma-dup-card > .ma-edbar button:hover { background:#45586f }
+  .ma-dup-row { padding:10px 12px; display:flex; gap:8px; align-items:center; border-top:1px solid var(--line) }
+  .ma-dup-row div { flex:1 }
+  .ma-dup-row p { margin-top:3px; font-size:12px; overflow-wrap:anywhere }
+  .ma-dup-row small,.ma-dup-row button:has(svg) { color:var(--live) }
+  .ma-dup-row button { background:transparent; color:var(--muted) }
+  .ma-dup-card > button { margin:6px 12px }
   .ma-editor .ma-push { margin-left:auto }
   .ma-crumbs button:has(.ma-i-sound) { color:var(--ink); font-size:15px; font-weight:700; letter-spacing:-.3px }
   .ma-i-sound { color:var(--accent); stroke-width:2.5 }
@@ -323,8 +342,8 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-toolbar { height:47px }
   .ma-main { container-type:inline-size; min-width:0 }
   .ma-folders { padding:7px 5px 5px; border:0 }
-  .ma-nav,.ma-manage { height:29px; gap:7px; padding:0 7px; border-radius:5px; margin-bottom:0 }
-  .ma-manage { margin-top:5px }
+  .ma-nav { height:29px; gap:7px; padding:0 7px; border-radius:5px; margin-bottom:0 }
+
   .ma-nav .ma-i { width:15px }
   .ma-kicker { padding:13px 7px 7px; border-top:1px solid var(--line); margin-top:6px }
   .ma-link { height:25px; font-size:12px }
@@ -378,6 +397,13 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
 @container (max-width:699px) {
   #music-atlas .ma-panel {
     .ma-folders+.ma-separator { display:none }
+    .ma-manage span,.ma-dup-row button:has(svg) span { display:none }
+    .ma-tabs { gap:1px }
+    .ma-tabs button { padding:0 5px }
+    .ma-dup-card > .ma-edbar strong { max-width:31% }
+    .ma-dup-controls select { max-width:155px }
+    .ma-dup-controls > .ma-edbar { margin-left:auto }
+    .ma-dup-row { padding:8px; gap:4px }
     .ma-branches { width:min(var(--branch,28%),32%) }
     .ma-transport { gap:0 }
     .ma-transport button:has(> svg:only-child) { width:25px; height:29px }
