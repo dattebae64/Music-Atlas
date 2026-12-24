@@ -5,7 +5,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 import argparse, json, re, subprocess, urllib.request, urllib.parse
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "https://github.com/dattebae64/Music-Atlas-Updates/releases/"
+BASE = "https://github.com/dattebae64/Music-Atlas/releases/"
 MANIFEST = BASE+"latest/download/module.json"
 FILES = ["module.json","scripts/main.mjs","scripts/catalog.mjs","scripts/queue.mjs",
          "scripts/player.mjs","scripts/air.mjs","scripts/library.mjs","scripts/editor.mjs","scripts/ui.mjs","scripts/navigation.mjs","styles/player.css"]

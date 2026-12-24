@@ -1,0 +1,41 @@
+name: Publish Music Atlas
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build and verify module
+        run: |
+          set -euo pipefail
+          python3 tools/release.py HEAD
+          python3 test/install.py
+          node --test test/core.mjs
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("dist/module.json"))["version"])')"
+          tag="v$version"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Manifest version must match tag" >&2; exit 1
+          fi
+          if git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
+            test "$(git rev-list -n1 "$tag")" = "$(git rev-parse HEAD)"
+          fi
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite." >&2; exit 1
+          fi
+          gh release create "$tag" dist/module.json dist/music-atlas.zip -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Music Atlas $version" --notes "Foundry VTT 14. Install/update: https://github.com/dattebae64/Music-Atlas/releases/latest/download/module.json . The module does not include personal music or covers." --latest
+          mkdir -p /tmp/release-verify
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D /tmp/release-verify
+          cmp dist/module.json /tmp/release-verify/module.json
+          cmp dist/music-atlas.zip /tmp/release-verify/music-atlas.zip
