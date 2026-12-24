@@ -1,6 +1,6 @@
 # Music Atlas · ГМ-плеер для Foundry VTT 14
 
-Music Atlas 0.4.1. [Постоянный манифест](https://github.com/dattebae64/Music-Atlas/releases/latest/download/module.json) устанавливает публичный выпуск. Проверки проводились с имитацией API Foundry в Chromium. Для подтверждения синхронизации звука нужна проверка в живом мире.
+Music Atlas 0.5.0. [Постоянный манифест](https://github.com/dattebae64/Music-Atlas/releases/latest/download/module.json) устанавливает публичный выпуск. Проверки проводились с имитацией API Foundry в Chromium. Для подтверждения синхронизации звука нужна проверка в живом мире.
 
 ## Установка и обновление
 
