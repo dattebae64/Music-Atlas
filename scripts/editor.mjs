@@ -392,15 +392,16 @@ export class Editor {
       this.body.append(element("h2","Каталог · "+(source.tree.all.length+count).toLocaleString("ru")),
         element("p","Проверьте всю папку «"+source.root+"» или выберите подпапку с новой музыкой. Плеер предложит добавить только новые треки и сохранит все прежние записи."),
         row,result);
-      if (!count) return;
       const exportRow=element("div",null,"ma-edbar ma-export");
       const download=action("Скачать JSON",async()=>{
         download.disabled=true;
         try { await this.player.downloadCatalog(this.view); }
         finally { download.disabled=false; }
       });
-      exportRow.append(element("strong","Добавлено локально · "+count.toLocaleString("ru")),download);
-      this.body.append(exportRow,element("p","«Сохранить» запишет изменения в этом браузере. Для других устройств скачайте копию каталога с добавленными треками и замените JSON на сервере."));
+      const cfg=this.player.config;
+      exportRow.append(element("strong",count ? "Добавлено локально · "+count.toLocaleString("ru") :
+        cfg.local ? "Копия в браузере" : "Каталог на сервере"),download);
+      this.body.append(exportRow,element("p","«Сохранить» запишет изменения в этом браузере. «Скачать JSON» создаст копию в загрузках. Путь для замены файла на сервере — Data/"+cfg.root+"/"+cfg.file));
       return;
     }
     this.body.append(element("h2","My Music · "+this.state.personal.length+" треков"),

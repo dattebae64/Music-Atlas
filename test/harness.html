@@ -2,7 +2,9 @@
 <meta charset="UTF-8">
 <link rel="stylesheet" href="/styles/player.css">
 <style>body{background:#080e11;color:white;font:14px sans-serif;margin:0} #music-atlas{display:flex;flex-direction:column}.window-content{display:flex}button{cursor:pointer}</style>
-<div id="playlist"><div class="directory-header"></div></div>
+<div id="playlist"><div class="directory-header"><div class="header-actions">
+  <button type="button">Создать плейлист</button>
+</div></div></div>
 <button id="gesture">Звук</button>
 <script type="module">
 const gm = location.search === "?gm";
@@ -117,5 +119,6 @@ foundry.applications.apps={FilePicker:class {
 }};
 await import("/scripts/main.mjs");
 hooks.ready();
+if(gm) hooks.renderPlaylistDirectory(ui.playlists,ui.playlists.element);
 window.ready=true;
 </script>

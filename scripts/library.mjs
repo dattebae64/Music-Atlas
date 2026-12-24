@@ -140,12 +140,34 @@ export function changeFolder(state,view,from,to) {
   state.pins=state.pins.flatMap(p=>!inside(p,from) ? [p] : to ? [move(p)] : []);
 }
 
+function openLibrary() {
+  const open=indexedDB.open("music-atlas-library",1);
+  open.onupgradeneeded=()=>open.result.createObjectStore("edits");
+  return open;
+}
+
+// Only an explicitly imported JSON is stored. Keep it outside edit history.
+export function catalogCopy(key, blob=null) {
+  return new Promise((resolve,reject)=>{
+    const open=openLibrary();
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result;
+      const tx=db.transaction("edits",blob ? "readwrite" : "readonly");
+      const store=tx.objectStore("edits");
+      const id=["catalog",key];
+      const req=blob ? store.put(blob,id) : store.get(id);
+      tx.onabort=()=>reject(tx.error);
+      tx.oncomplete=()=>resolve(req.result);
+      db.close();
+    };
+  });
+}
+
 // A single IndexedDB transaction serializes writes from multiple GM windows.
-// Catalog, cover data and audio bytes never enter the database.
 export function libraryStore(key, next=null, previous=false) {
   return new Promise((resolve,reject)=>{
-    const open=indexedDB.open("music-atlas-library",1);
-    open.onupgradeneeded=()=>open.result.createObjectStore("edits");
+    const open=openLibrary();
     open.onerror=()=>reject(open.error);
     open.onsuccess=()=>{
       const db=open.result;

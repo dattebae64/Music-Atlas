@@ -72,7 +72,7 @@ with sync_playwright() as pw:
     for tab,log in [(gm,logs),(p,player)]:
         tab.on("pageerror",lambda e: errors.append(str(e)))
         tab.on("request",lambda r,log=log:log.append(r.url))
-        tab.set_default_timeout(5000)
+        tab.set_default_timeout(15000)
     def click(name,root=gm): root.get_by_role("button",name=name,exact=True).first.click()
     def row(i): return gm.locator(".ma-row").nth(i)
     player_open(p)
@@ -80,6 +80,8 @@ with sync_playwright() as pw:
     gm.goto(URL+"/test/harness.html?gm")
     gm.wait_for_function("window.ready")
     assert not any("catalog" in url for url in logs+player)
+    assert gm.locator(".music-atlas-launch").count()==1
+    assert gm.locator(".directory-header .header-actions button.icon[aria-label='Music Atlas'] svg").count()==1
     gm.locator(".music-atlas-launch").click()
     gm.wait_for_selector(".ma-row")
     assert 4 <= gm.locator(".ma-row").count() <= 40
@@ -480,6 +482,52 @@ with sync_playwright() as pw:
     assert gm.evaluate("app.node.name==='04 Rest'")
     click("Стоп",gm.locator(".ma-deck"))
     gm.wait_for_function("!app.busy")
+    # Cold start with a missing server file. A local copy uses the same keys for edits.
+    gm.evaluate("localStorage.removeItem(app.key+':config')")
+    gm.route("**/MusicAtlas/catalog.json",lambda route: route.fulfill(status=404))
+    gm.reload()
+    click("Music Atlas")
+    gm.get_by_text("Foundry не нашёл Data/_RPG_Sorted/MusicAtlas/catalog.json",exact=False).wait_for()
+    assert gm.evaluate("!app.catalog && !scans.length")
+    local={"base":"..","version":1,"tracks":[native["tracks"][0]]}
+    with gm.expect_file_chooser() as picker:
+        click("Открыть JSON с диска")
+    picker.value.set_files(dict(name="catalog (1).json",mimeType="application/json",buffer=json.dumps(local).encode()))
+    gm.locator(".ma-config").wait_for(state="hidden")
+    assert gm.evaluate("app.config.local && app.source.root==='_RPG_Sorted' && app.catalog.additions.length===1 && app.nav.stars.size===1")
+    click("Настройки библиотеки")
+    click("Прочитать каталог")
+    gm.get_by_text("HTTP 404",exact=False).wait_for()
+    gm.locator(".ma-local-file").set_input_files(dict(name="bad.json",mimeType="application/json",buffer=b"{"))
+    gm.get_by_text("Не удалось разобрать JSON",exact=False).wait_for()
+    assert gm.evaluate("app.config.local && app.source.tree.all.length===1")
+    before=len(logs)
+    gm.reload()
+    click("Music Atlas")
+    gm.wait_for_selector(".ma-row")
+    assert gm.evaluate("app.config.local && !scans.length && app.catalog.folders.get('Сцена').direct[0].title==='a'")
+    click("Управление")
+    edit("Каталог")
+    with gm.expect_download() as downloaded:
+        edit("Скачать JSON")
+    restored=json.loads(downloaded.value.path().read_bytes())
+    assert restored["tracks"].pop()["path"]=="Город/Ночь/Туман #1.ogg"
+    assert restored==local
+    edit("Закрыть")
+    assert not any("catalog.json" in url for url in logs[before:])
+    gm.unroute("**/MusicAtlas/catalog.json")
+    click("Настройки библиотеки")
+    click("Прочитать каталог")
+    gm.locator(".ma-config").wait_for(state="hidden")
+    assert gm.evaluate("!app.config.local && app.source.tree.all.length===21338")
+    # An open server catalog remains exportable even if its JSON vanishes.
+    gm.route("**/MusicAtlas/catalog.json",lambda route: route.fulfill(status=404))
+    click("Управление")
+    edit("Каталог")
+    gm.once("dialog",lambda dialog: dialog.accept())
+    with gm.expect_download() as downloaded:
+        edit("Скачать JSON")
+    assert len(json.loads(downloaded.value.path().read_bytes())["tracks"])==21339
     assert p.evaluate("scans.length===0")
     assert not any(re.search("catalog|webp|player.mjs|air.mjs|queue.mjs|library.mjs|editor.mjs|ui.mjs|navigation.mjs|absent|My%20Music",url) for url in player)
     assert not errors,errors

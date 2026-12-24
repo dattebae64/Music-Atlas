@@ -1,5 +1,5 @@
 import { Editor } from "./editor.mjs";
-import { organize, emptyLibrary, libraryStore } from "./library.mjs";
+import { organize, emptyLibrary, libraryStore, catalogCopy } from "./library.mjs";
 import {el, icon, button, cover, label} from "./ui.mjs";
 import { Navigation } from "./navigation.mjs";
 import { Queue, modes } from "./queue.mjs";
@@ -18,6 +18,12 @@ const time = t => Number.isFinite(t) && t >= 0 ?
   Math.floor(t/60) + ":" + String(Math.floor(t%60)).padStart(2,"0") : "–:––";
 const error = message => ui.notifications.error("Music Atlas · " + message);
 const count = n => n.toLocaleString("ru");
+const libraryKey = (key,cfg) => JSON.stringify(cfg.standalone ? [key,"personal"] : [key,cfg.root,cfg.file]);
+async function decodeCatalog(blob) {
+  const text=await blob.text();
+  try { return JSON.parse(text); }
+  catch { throw Error("Не удалось разобрать JSON. Проверьте содержимое файла каталога."); }
+}
 const meter = (kind, name) => `
   <div class="ma-meter"><small class="ma-at">0:00</small>
     <input type="range" class="ma-${kind}-seek" aria-label="Позиция · ${name}" min="0" max="1" step="0.1" value="0" disabled>
@@ -95,15 +101,21 @@ class Player extends foundry.applications.api.ApplicationV2 {
               <option value="0.4">40% обычной громкости</option><option value="1">Без приглушения</option>
             </select>
           </label>
-          <h2>Источник музыки</h2>
-          <p>Путь к папке указывается от Foundry Data. Поля каталога определятся автоматически.</p>
+          <h2>Каталог музыки</h2>
+          <p class="ma-source"></p>
           <div class="ma-path"><label>Папка в Data<input class="ma-root" placeholder="_RPG_Sorted"></label>
             <label>JSON внутри папки<input class="ma-index" placeholder="MusicAtlas/catalog.json"></label>
           </div>
           <div class="ma-config-actions"><button type="button" class="ma-fetch ma-primary">Прочитать каталог</button>
           <button type="button" class="ma-remap">Другой формат JSON</button>
           <button type="button" class="ma-only"><span>Только My Music</span></button></div>
-          <div class="ma-status" role="status"></div><div class="ma-mapping"></div>
+          <div class="ma-status" role="status"></div>
+          <div class="ma-import">
+            <button type="button" class="ma-open-file"><span>Открыть JSON с диска</span></button>
+            <input type="file" accept=".json,application/json" class="ma-local-file" hidden>
+            <p>Копия сохранится в этом браузере. Оставьте исходные пути выше, чтобы сохранить привязку к музыке и правкам.</p>
+          </div>
+          <div class="ma-mapping"></div>
         </div>
       </div>
       <div class="ma-shortcuts" hidden></div>
@@ -129,7 +141,8 @@ class Player extends foundry.applications.api.ApplicationV2 {
     const $ = this.$;
     let cfg;
     try { cfg = JSON.parse(this.read("config")); } catch { /* allow reconfiguration */ }
-    this.config = cfg;
+    if (this.catalog) cfg=this.config;
+    else this.config=cfg;
     const saved=this.read("duck");
     if (["0","0.15","0.4","1"].includes(saved)) this.duck=Number(saved);
     $(".ma-duck").value=String(this.duck);
@@ -161,8 +174,15 @@ class Player extends foundry.applications.api.ApplicationV2 {
     };
     $(".ma-manage").disabled=!this.catalog;
     $(".ma-fetch").onclick = () => this.load();
+    $(".ma-open-file").prepend(icon("folder"));
+    $(".ma-open-file").onclick = () => $(".ma-local-file").click();
+    $(".ma-local-file").onchange = e => {
+      const upload=e.target.files[0];
+      e.target.value="";
+      if (upload) this.load({upload});
+    };
     $(".ma-only").onclick = () => this.personalOnly(true);
-    $(".ma-remap").onclick = () => this.load(true);
+    $(".ma-remap").onclick = () => this.load({manual:true});
     $(".ma-find").prepend(icon("search"));
     $(".ma-search").value = this.query;
     $(".ma-find").append(button("Очистить поиск",()=>this.nav?.clear(),"close",null,"ma-search-clear"));
@@ -208,11 +228,12 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.resize = new ResizeObserver(()=>this.layout());
     this.resize.observe(this.panel);
     this.layout();
+    this.showSource();
     if (this.catalog) this.nav.attach();
     else {
       this.restoreLevels();
       if (cfg?.standalone) this.personalOnly();
-      else this.load();
+      else this.load({local:cfg?.local});
     }
     this.drawDeck();
     this.drawPreview();
@@ -378,16 +399,34 @@ class Player extends foundry.applications.api.ApplicationV2 {
       }
     } catch(e) { error(e.message); }
   }
+  showSource() {
+    this.$(".ma-source").textContent=this.catalog && this.config.local
+      ? "Открыта копия из браузера. Чтобы вернуться к файлу на сервере, нажмите «Прочитать каталог»."
+      : "Укажите папку относительно Foundry Data и путь к JSON внутри неё.";
+  }
   async readCatalog({root,file},signal) {
     requireGM();
     const url = route(rootPath(root) + "/" + rootPath(file));
     const response = await fetch(url,{signal,cache:"no-cache",redirect:"error"});
+    if (response.status===404) {
+      const message="HTTP 404 · Foundry не нашёл Data/"+root+"/"+file+
+        ". Проверьте папку и точное имя файла или откройте скачанный JSON с диска.";
+      throw Object.assign(Error(message),{status:404});
+    }
     if (!response.ok) throw Error("HTTP "+response.status+" · "+root+"/"+file);
-    return response.json();
+    return response.blob();
   }
   async downloadCatalog(view) {
     const cfg=this.config;
-    const data=await this.readCatalog(cfg);
+    let blob=this.catalogBlob;
+    if (!cfg.local) {
+      try { blob=await this.readCatalog(cfg); }
+      catch(e) {
+        if (e.status!==404 || !blob) throw e;
+        if (this.editor?.view!==view || !confirm("Файл на сервере не найден. Скачать копию на основе открытого каталога?")) return;
+      }
+    }
+    const data=await decodeCatalog(blob);
     if (this.editor?.view!==view) return;
     requireGM();
     const catalog=extendCatalog(data,cfg,view.root,view.additions);
@@ -397,7 +436,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }
-  async load(manual = false) {
+  async load({manual=false,upload,local=!!upload}={}) {
     if (this.busy) return;
     if (this.air.active && this.catalog) return error("Остановите эфир перед сменой библиотеки");
     const $ = this.$;
@@ -405,29 +444,37 @@ class Player extends foundry.applications.api.ApplicationV2 {
     const file = $(".ma-index").value.trim();
     const saved = this.config;
     const map = saved?.root === root && saved?.file === file ? saved.map : null;
+    const cfg = {root,file,map,manual:!!(map && saved.manual),local};
     this.request?.abort();
     const controller = this.request = new AbortController();
     $(".ma-status").textContent = "Читаю каталог…";
     if (!this.catalog) $(".ma-results").textContent = "Читаю каталог…";
     $(".ma-mapping").replaceChildren();
     try {
-      const data = await this.readCatalog({root,file},controller.signal);
+      requireGM();
+      let blob;
+      if (local) {
+        rootPath(root);
+        rootPath(file);
+        blob=upload ? new Blob([await upload.arrayBuffer()]) : await catalogCopy(libraryKey(this.key,cfg));
+        if (!blob) throw Error("Копия в браузере недоступна. Откройте JSON с диска ещё раз.");
+      } else blob=await this.readCatalog(cfg,controller.signal);
+      const data=await decodeCatalog(blob);
       if (controller.signal.aborted) return;
-      const cfg = {root,file,map,manual:!!(map && saved.manual)};
       const catalog = manual ? null : parseCatalog(data,cfg);
-      if (catalog) await this.accept(catalog,cfg);
-      else this.mapFields(data,cfg);
+      if (catalog) await this.accept(catalog,cfg,blob,!!upload);
+      else this.mapFields(data,cfg,blob,!!upload);
     } catch (e) {
       if (controller.signal.aborted) return;
       this.settings(true);
-      $(".ma-status").textContent = e.message+" · Проверьте путь к файлу относительно Data.";
+      $(".ma-status").textContent = e.message;
       if (!this.catalog) this.empty();
     }
   }
   empty() {
     this.$(".ma-results").replaceChildren(button("Настроить каталог",()=>this.settings(true),"settings","Настроить каталог"));
   }
-  mapFields(data,cfg) {
+  mapFields(data,cfg,blob,remember) {
     const lists = arrays(data);
     if (!lists.size) throw Error("Требуется JSON со списком записей на верхнем уровне");
     const box = this.$(".ma-mapping");
@@ -453,7 +500,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
         try {
           const catalog = parseCatalog(data,next);
           if (!catalog) throw Error("Выберите поле аудиофайла");
-          await this.accept(catalog,next);
+          await this.accept(catalog,next,blob,remember);
         } catch (e) { error(e.message); }
       },null,"Применить","ma-primary"));
     };
@@ -478,9 +525,9 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.drawQueue();
     this.drawDeck();
   }
-  async accept(source,cfg) {
+  async accept(source,cfg,blob=null,remember=false) {
     const request=this.request;
-    const editKey=JSON.stringify(cfg.standalone ? [this.key,"personal"] : [this.key,cfg.root,cfg.file]);
+    const editKey=libraryKey(this.key,cfg);
     let edits;
     try { edits=await libraryStore(editKey); }
     catch {
@@ -491,7 +538,15 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (this.editor) throw Error("Сначала закройте медиатеку");
     const catalog=organize(source,edits);
     if (this.busy || this.air.active && this.catalog) throw Error("Сначала остановите эфир");
+    requireGM();
+    if (remember) {
+      try { await catalogCopy(editKey,blob); }
+      catch { throw Error("Браузер не смог сохранить копию. Проверьте доступ к хранилищу и свободное место."); }
+      if (request?.signal.aborted || !this.panel) return;
+      if (this.editor || this.busy || this.air.active && this.catalog) throw Error("Закройте медиатеку и остановите эфир");
+    }
     this.preview.stop();
+    this.catalogBlob=blob;
     this.source=source;
     this.edits=edits;
     this.editKey=editKey;
@@ -510,6 +565,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (!this.q.current || this.q.source?.live!==this.q.current.id) this.q.source=null;
     this.config = cfg;
     this.write("config",JSON.stringify(cfg));
+    this.showSource();
     this.settings(false);
     this.$(".ma-mapping").replaceChildren();
     this.$(".ma-status").textContent = count(catalog.tree.all.length)+" треков · без обложки "+

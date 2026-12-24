@@ -1,4 +1,8 @@
-.music-atlas-launch { flex:1 1 100%; width:100%; margin:4px 0 }
+button.music-atlas-launch.icon {
+  display:inline-grid; place-items:center; flex:0 0 auto; padding:0;
+  width:var(--button-size, 2rem); height:var(--button-size, 2rem);
+}
+button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-events:none }
 #music-atlas { max-width:98vw; max-height:96vh; min-width:min(550px,98vw); min-height:min(395px,96vh); background:#10151d; border:1px solid #394250; border-radius:12px; overflow:hidden }
 #music-atlas.ma-compact { min-width:min(500px,98vw); min-height:0 }
 #music-atlas .window-content { display:flex; flex:1; flex-direction:column; padding:0; overflow:hidden; min-height:0 }
@@ -158,6 +162,11 @@
   .ma-config label { display:block; color:var(--muted); font-size:12px }
   .ma-config :is(input,select) { display:block; margin-top:4px; width:100% }
   .ma-config-actions { flex-wrap:wrap }
+  .ma-import { display:flex; align-items:center; gap:15px; border-top:1px solid var(--line); padding-top:14px; margin-top:16px }
+  .ma-import p { line-height:1.45 }
+  .ma-config .ma-open-file { color:var(--ink); border-color:#394658; background:var(--surface) }
+  .ma-config .ma-open-file:hover { background:var(--raised) }
+  .ma-config .ma-open-file .ma-i { color:var(--accent) }
   .ma-status { color:var(--accent); font-size:13px; margin-top:12px; overflow-wrap:anywhere }
 }
 #music-atlas .ma-panel input[type=range] {
