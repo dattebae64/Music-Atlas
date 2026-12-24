@@ -121,14 +121,14 @@ class Player extends foundry.applications.api.ApplicationV2 {
         </div>
       </div>
       <div class="ma-shortcuts" hidden></div>
-      <div class="ma-outputs" role="group" aria-label="Каналы Foundry"></div>
+      <div class="ma-outputs" id="ma-channels" role="group" aria-label="Каналы Foundry" hidden></div>
       <div class="ma-preview" hidden>
         <div class="ma-audition"></div><div class="ma-cue">${meter("preview","ГМ")}<div class="ma-samples"></div></div>${volume("ma-private","Только ГМ")}
       </div>
       <div class="ma-deck">
         <div class="ma-current"></div>
         <div class="ma-center"><div class="ma-transport"></div>${meter("air","Эфир")}</div>
-        <div class="ma-right"><div class="ma-mute"></div>${volume("ma-volume","Эфир")}<div class="ma-queue-toggle"></div><div class="ma-expand"></div></div>
+        <div class="ma-right"><div class="ma-mute"></div>${volume("ma-volume","Эфир")}<div class="ma-dj"></div><div class="ma-queue-toggle"></div><div class="ma-expand"></div></div>
       </div>`;
     const toast=el("div",null,"ma-toast");
     toast.setAttribute("role","status");
@@ -203,6 +203,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
       }
       if (e.key !== "Escape") return;
       if (this.pane) { this.pane = null; this.layout(); }
+      else if (this.mixer.expanded) this.mixer.collapse();
       else if(this.query) this.nav.clear();
       else return;
       e.preventDefault();
@@ -324,6 +325,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     }).catch(e=>error(e.message));
   }
   compact(enable) {
+    if (enable && this.mixer.expanded) this.mixer.collapse();
     this.closePanes();
     const original = this.fullSize;
     if(enable) this.expandedScroll=this.$(".ma-results").scrollTop;

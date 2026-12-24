@@ -146,7 +146,12 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-right { justify-content:end; gap:5px }
   .ma-right > div { flex:none }
   .ma-right .ma-level { flex:1 }
-  .ma-right .ma-queue-toggle button { padding:0 6px }
+  .ma-right :is(.ma-dj,.ma-queue-toggle) button { padding:0 6px }
+  .ma-dj button { position:relative; gap:3px; flex-direction:row-reverse; font-weight:700; font-size:12px }
+  .ma-dj button[aria-expanded=true] { background:var(--tint); color:var(--accent) }
+  .ma-dj .ma-i { width:13px; height:13px }
+  .ma-dj [aria-expanded=true] .ma-i { transform:rotate(180deg) }
+  .ma-dj .ma-on::after { content:""; position:absolute; right:1px; top:1px; width:6px; height:6px; border-radius:50%; background:var(--live) }
   .ma-level { display:grid; width:100%; max-width:145px; grid-template-columns:1fr auto; color:var(--muted); font-size:11px; margin:0; justify-self:end }
   .ma-level output { font-variant-numeric:tabular-nums; color:var(--ink) }
   .ma-preview { background:#123335; padding-block:6px }
@@ -439,7 +444,7 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   button.ma-air.ma-on { color:var(--live); background:#163b3a }
   .ma-row[draggable],.ma-audition .ma-label[draggable] { cursor:grab }
   .ma-outputs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:6px 12px; border-top:1px solid var(--line); flex:none; background:#10151d }
-  &.ma-mini .ma-outputs,&.ma-editing .ma-outputs { display:none }
+  &:is(.ma-mini,.ma-editing) :is(.ma-outputs,.ma-dj) { display:none }
   .ma-output { display:flex; align-items:center; gap:2px; padding:3px 7px 3px 3px; border-radius:9px; background:var(--surface); border:1px solid var(--line) }
   .ma-output button:has(> svg:only-child) { width:27px; height:28px }
   .ma-output .ma-i { width:15px; height:15px }
@@ -452,6 +457,18 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-output input[type=range] { flex:0 1 24%; margin:0 4px }
   &.ma-dragging .ma-output { border:1px dashed var(--live) }
   &.ma-dragging .ma-output.ma-over { border-style:solid; background:#1b5449; box-shadow:inset 0 0 0 1px var(--live) }
+}
+@container (max-width:759px) {
+  #music-atlas .ma-panel:not(.ma-mini,.ma-editing) {
+    .ma-right .ma-mute { display:none }
+    .ma-right :is(.ma-dj,.ma-queue-toggle) button { height:26px }
+  }
+}
+@container (max-width:639px) {
+  #music-atlas .ma-panel:not(.ma-mini,.ma-editing) {
+    .ma-right { flex-wrap:wrap; row-gap:0 }
+    .ma-right .ma-level { flex:0 0 100%; max-width:none }
+  }
 }
 @container (max-width:900px) {
   #music-atlas .ma-panel {

@@ -52,7 +52,6 @@ class Layer {
 }
 
 export class Mixer {
-  target="music";
   constructor(player,error) {
     this.player=player;
     this.error=error;
@@ -120,9 +119,27 @@ export class Mixer {
     this.player.panel?.classList.remove("ma-dragging");
     for (const item of Object.values(this.items)) item.field.classList.remove("ma-over");
   }
+  get expanded() { return !this.outputs.hidden; }
+  collapse() {
+    this.toggle(false);
+    this.trigger.focus({preventScroll:true});
+  }
+  toggle(open) {
+    this.outputs.hidden=!open;
+    // Closing DJ changes the destination of future launches only.
+    if (!open) this.target="music";
+    this.trigger.setAttribute("aria-expanded",String(open));
+    this.update();
+    this.player.nav?.window();
+  }
   attach() {
     this.items={};
-    const outputs=this.player.$(".ma-outputs");
+    this.target="music";
+    const outputs=this.outputs=this.player.$(".ma-outputs");
+    const trigger=this.trigger=button("DJ",()=>this.toggle(!this.expanded),"up","DJ");
+    trigger.setAttribute("aria-controls",outputs.id);
+    trigger.setAttribute("aria-expanded","false");
+    this.player.$(".ma-dj").append(trigger);
     for (const [channel,name] of Object.entries(channels)) {
       const layer=this.layers[channel];
       const field=el("div",null,"ma-output");
@@ -185,6 +202,7 @@ export class Mixer {
   update() {
     const p=this.player;
     if (!p.panel) return;
+    const live=[];
     for (const [channel,item] of Object.entries(this.items)) {
       const layer=this.layers[channel];
       const {air,busy}=layer ?? p;
@@ -197,6 +215,7 @@ export class Mixer {
       item.title.title=item.title.textContent;
       if (!layer) continue;
       const playing=air.active && !air.paused;
+      if (playing) live.push(channels[channel]);
       item.repeat.setAttribute("aria-pressed",String(layer.repeat));
       item.repeat.disabled=!!busy;
       item.pause.disabled=busy || !air.active && !track;
@@ -206,6 +225,9 @@ export class Mixer {
       item.stop.disabled=!busy && !air.active;
       this.level(item,air);
     }
+    this.trigger.classList.toggle("ma-on",live.length>0);
+    this.trigger.title=(this.expanded ? "Свернуть каналы" : "Показать каналы")+
+      (live.length ? " · В эфире — "+live.join(", ") : "");
     p.markRows();
   }
   mark(button,track) {

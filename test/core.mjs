@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {index, encodePath, rootPath, search, importRows} from "../scripts/catalog.mjs";
 import {Queue, shuffled} from "../scripts/queue.mjs";
+const stress=process.env.MUSIC_ATLAS_STRESS==="1";
+
 test("strict Data paths", () => {
   for (const bad of ["/abs", "..", "a/../s", "a/./b", "a//b", "D:/a", "https://x", "a\\s",
       "%2E%2e/x", "a%2fb", "%252e./s", "file:\\"]) assert.throws(() => encodePath(bad));
@@ -18,11 +20,12 @@ test("manual mapping, nested scopes and missing covers", () => {
   assert.equal(tree.children.get("A").direct.length,1);
   assert.equal(tree.children.get("A").children.get("B").direct[0].cover,null);
 });
-test("large synthetic catalog keeps original order and searches across fields", () => {
-  const {tree} = index(Array.from({length:21338},(_,i)=>({file:"Sky/"+i+".ogg",
+test("synthetic catalog keeps original order and searches across fields", () => {
+  const length=stress ? 21338 : 5;
+  const {tree} = index(Array.from({length},(_,i)=>({file:"Sky/"+i+".ogg",
     title:"Полёт "+i,artist:"Jane",album:"Night", category:"Breeze"})), "Mock");
-  assert.equal(tree.all.length,21338);
-  assert.equal(search(tree.all, "полет 21337 jaNE night sky breeze")[0],tree.all.at(-1));
+  assert.equal(tree.all.length,length);
+  assert.equal(search(tree.all, "полет "+(length-1)+" jaNE night sky breeze")[0],tree.all.at(-1));
 });
 test("queue duplicate edits, restore, previous, stop and end", () => {
   const tracks = ["a","b","c"].map(id=>({id}));
@@ -296,13 +299,14 @@ test("virtual folder edits preserve files, hidden items, manual sorting and sour
   assert.equal(organize(index([{file:"one.mp3"}],"Music"),state).unmatched.size,1);
 });
 
-test("one thousand assignments remain keyed by path on refreshed catalog",()=>{
-  const rows=Array.from({length:1000},(_,i)=>({file:"inbox/"+i+".ogg",folder:"Неожиданное"}));
+test("assignments remain keyed by path on refreshed catalog",()=>{
+  const length=stress ? 1000 : 5;
+  const rows=Array.from({length},(_,i)=>({file:"inbox/"+i+".ogg",folder:"Неожиданное"}));
   const source=index(rows,"Music");
   const state=emptyLibrary();
   for (const track of source.tree.all) state.moves.set(track.path,"Ночь");
   const view=organize(index([...rows.reverse(),{file:"new.mp3",folder:"Неожиданное"}],"Music"),state);
-  assert.equal(view.folders.get("Ночь").all.length,1000);
+  assert.equal(view.folders.get("Ночь").all.length,length);
   assert.equal(view.folders.get("Неожиданное").all.length,1);
 });
 test("starting in the middle, insert, resume after reload, wrap and stop", () => {

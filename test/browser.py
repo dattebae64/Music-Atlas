@@ -1,11 +1,17 @@
 """Two Chromium tabs with native audio and a deliberately small Foundry mock."""
-import io, json, math, struct, wave, re
+import io, json, math, os, struct, wave, re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "http://localhost:31987"
+# Keep the normal run just large enough to scroll past the virtual list buffer.
+STRESS = os.environ.get("MUSIC_ATLAS_STRESS") == "1"
+SIZE = 21338 if STRESS else 32
+ROOTS = range(1,31) if STRESS else [19,20,21]
+print("Testing with", SIZE, "synthetic catalog entries")
+
 def audio(seconds, hz):
     out = io.BytesIO()
     with wave.open(out, "wb") as w:
@@ -18,14 +24,14 @@ img=io.BytesIO()
 Image.new("RGB",(80,80),"#24756b").save(img,format="WEBP")
 data = {"entries":[dict(sound="Город/"+p, name=t, band="Ensemble", art="covers/"+str(i)+".webp" if i!=1 else None)
                    for i,(p,t) in enumerate([("a.wav","На площади"),("b.wav","Часы"),("Ночь/c.wav","Полночь"),
-                                             ("absent.wav","Ошибка пути")]+[("x"+str(i)+".wav","Этюд "+str(i)) for i in range(21334)])]}
+                                             ("absent.wav","Ошибка пути")]+[("x"+str(i)+".wav","Этюд "+str(i)) for i in range(SIZE-4)])]}
 native={"version":1,"base":"..","tracks":[
     {"path":r["sound"],"folder":r["sound"].rsplit("/",1)[0],"title":r["name"],
      "artist":r["band"],"album":"Вечерние истории","category":"Город",
      "cover":"MusicAtlas/"+r["art"] if r["art"] else None}
     for r in data["entries"]]}
 sections={"version":1,"tracks":[]}
-for n in range(1,31):
+for n in ROOTS:
     root="20 Norse" if n==20 else f"{n:02d} Section"
     for j in range(1,21) if n==20 else [0]:
         branch={3:"03 Tavern",4:"04 Rest/Deep"}.get(j,f"{j:02d} Theme")
@@ -84,6 +90,10 @@ with sync_playwright() as pw:
     assert gm.locator(".directory-header .header-actions button.icon[aria-label='Music Atlas'] svg").count()==1
     gm.locator(".music-atlas-launch").click()
     gm.wait_for_selector(".ma-row")
+    dj=gm.get_by_role("button",name="DJ",exact=True)
+    outputs=gm.locator(".ma-outputs")
+    assert dj.get_attribute("aria-expanded")=="false" and outputs.is_hidden()
+    assert gm.evaluate("app.mixer.target==='music'")
     assert 4 <= gm.locator(".ma-row").count() <= 40
     click("Все треки")
     row(0).locator(".ma-listen").focus()
@@ -92,7 +102,8 @@ with sync_playwright() as pw:
     assert not gm.evaluate("app.air.active || app.preview.audio")
     view=gm.locator(".ma-results")
     view.evaluate("v=>v.scrollTop=v.scrollHeight")
-    gm.wait_for_function("document.querySelector('.ma-virtual').textContent.includes('Этюд 21333')")
+    last_title=data["entries"][-1]["name"]
+    gm.wait_for_function("name=>document.querySelector('.ma-virtual').textContent.includes(name)",arg=last_title)
     assert gm.locator(".ma-row").count()<40
     last=view.evaluate("v=>v.scrollTop")
     click("В избранное",gm.locator(".ma-row").last)
@@ -101,7 +112,7 @@ with sync_playwright() as pw:
     click("Назад",gm.locator(".ma-history"))
     assert view.evaluate("v=>v.scrollTop")==last
     click("Вперёд")
-    assert row(0).locator("strong").inner_text()=="Этюд 21333"
+    assert row(0).locator("strong").inner_text()==last_title
     click("Обзор",gm.locator(".ma-tree"))
     click("Закрепить Город")
     click("Город",gm.locator(".ma-tree"))
@@ -120,7 +131,7 @@ with sync_playwright() as pw:
     assert search.input_value()=="ночь"
     click("Очистить поиск")
     assert gm.evaluate("app.air.active===false && !app.preview.audio")
-    assert "21337" in re.sub(r"\s","",gm.locator(".ma-scope select").inner_text())
+    assert str(SIZE-1) in re.sub(r"\s","",gm.locator(".ma-scope select").inner_text())
     assert gm.locator(".ma-scope select").input_value()=="direct"
     gm.locator(".ma-scope select").select_option("all")
     gm.locator(".ma-row img").first.evaluate("img=>img.decode()")
@@ -211,10 +222,12 @@ with sync_playwright() as pw:
     print("Playing seek difference",round(diff,3),"sec")
     assert diff<0.5
     assert gm.evaluate("app.preview.audio.currentTime>=15")
-    for width in [560,690,760,860,1080]:
+    dj.click()
+    assert outputs.is_visible() and dj.get_attribute("aria-expanded")=="true"
+    for width in [550,640,690,700,760,860,1080]:
         gm.evaluate("w=>app.setPosition({width:w,height:500})",width)
         gm.wait_for_function("w=>document.querySelector('.ma-folders').hidden===(w<700)",arg=width)
-        assert gm.evaluate("""() => ['.ma-toolbar','.ma-outputs','.ma-preview','.ma-deck','.ma-scope','.ma-row'].every(sel=>{
+        assert gm.evaluate("""() => ['.ma-toolbar','.ma-outputs','.ma-preview','.ma-deck','.ma-right','.ma-level','.ma-scope','.ma-row'].every(sel=>{
             const el=document.querySelector(sel);
             return el.scrollWidth<=el.clientWidth+1;
         })"""),width
@@ -223,6 +236,9 @@ with sync_playwright() as pw:
             return ['.ma-preview-seek','.ma-air-seek','.ma-transport .ma-primary','.ma-samples']
               .every(s=>Math.abs(center(s)-center('.ma-panel'))<1);
         }"""),width
+    click("Выбрать канал · Интерфейс")
+    gm.keyboard.press("Escape")
+    assert outputs.is_hidden() and gm.evaluate("app.mixer.target==='music' && !!app.preview.audio")
     gm.evaluate("app.setPosition({width:1080,height:705})")
     click("Остановить предпрослушивание")
     gm.wait_for_function("!app.air.doc.sound.effects.length")
@@ -266,7 +282,10 @@ with sync_playwright() as pw:
     click("Разделы")
     assert not gm.locator(".ma-folders").is_visible()
     gm.evaluate("app.setPosition({width:760,height:470})")
+    dj.click()
+    click("Выбрать канал · Окружение")
     click("Компактный режим")
+    assert dj.is_hidden() and gm.evaluate("app.mixer.target==='music'")
     assert not gm.locator(".ma-work").is_visible()
     assert gm.locator(".ma-transport").is_visible()
     gm.locator("#music-atlas").screenshot(path=str(ROOT/"test/compact.png"))
@@ -290,7 +309,7 @@ with sync_playwright() as pw:
     gm.locator(".ma-index").fill("missing.json")
     click("Прочитать каталог")
     gm.wait_for_function("document.querySelector('.ma-status').textContent.includes('404')")
-    assert gm.evaluate("app.catalog.tree.all.length===21338")
+    assert gm.evaluate("app.catalog.tree.all.length")==SIZE
     gm.locator(".ma-index").fill("other.json")
     click("Прочитать каталог")
     for label,key in [("Аудио *","sound"),("Название","name"),("Исполнитель","band"),("WebP","art")]:
@@ -302,7 +321,7 @@ with sync_playwright() as pw:
         click("Прочитать каталог")
         gm.locator(".ma-config").wait_for(state="hidden")
         assert row(0).locator("strong").inner_text()=="На площади"
-    assert gm.evaluate("app.config.manual===false && app.catalog.tree.all.length===21338")
+    assert gm.evaluate("app.config.manual===false && app.catalog.tree.all.length")==SIZE
     gm.reload()
     gm.wait_for_function("window.ready")
     before=len([url for url in logs if url.endswith("catalog.json")])
@@ -433,7 +452,8 @@ with sync_playwright() as pw:
     gm.wait_for_function("window.ready")
     gm.locator(".music-atlas-launch").click()
     gm.wait_for_selector(".ma-row")
-    assert gm.evaluate("scans.length===0 && app.catalog.tree.all.length===21341 && app.catalog.folders.get('Сцена').direct[0].title==='a'")
+    assert gm.evaluate("scans.length===0 && app.catalog.folders.get('Сцена').direct[0].title==='a'")
+    assert gm.evaluate("app.catalog.tree.all.length")==SIZE+3
     gm.locator(".ma-search").fill("Туман")
     assert gm.locator(".ma-row").count()==1 and row(0).locator("strong").inner_text()=="Туман #1"
     click("Управление")
@@ -462,7 +482,7 @@ with sync_playwright() as pw:
     gm.locator(".ma-config").wait_for(state="hidden")
     tree,branches=gm.locator(".ma-tree"),gm.locator(".ma-branch-list")
     roots=tree.locator(".ma-link span").all_text_contents()
-    assert len(roots)==30 and roots[19]=="20 Norse",roots
+    assert len(roots)==len(ROOTS) and roots[ROOTS.index(20)]=="20 Norse",roots
     click("20 Norse",tree)
     click("03 Tavern",branches)
     assert branches.locator(".ma-branch").count()==20
@@ -538,7 +558,7 @@ with sync_playwright() as pw:
     click("Управление")
     click("Прочитать каталог")
     gm.locator(".ma-config").wait_for(state="hidden")
-    assert gm.evaluate("!app.config.local && app.source.tree.all.length===21338")
+    assert gm.evaluate("!app.config.local && app.source.tree.all.length")==SIZE
     # An open server catalog remains exportable even if its JSON vanishes.
     gm.route("**/MusicAtlas/catalog.json",lambda route: route.fulfill(status=404))
     click("Управление")
@@ -546,7 +566,7 @@ with sync_playwright() as pw:
     gm.once("dialog",lambda dialog: dialog.accept())
     with gm.expect_download() as downloaded:
         edit("Скачать JSON")
-    assert len(json.loads(downloaded.value.path().read_bytes())["tracks"])==21339
+    assert len(json.loads(downloaded.value.path().read_bytes())["tracks"])==SIZE+1
     # Duplicate search uses metadata until the GM requests a file comparison.
     edit("Настройки")
     gm.locator(".ma-index").fill("duplicates.json")
@@ -614,6 +634,11 @@ with sync_playwright() as pw:
     }""")
     click("Все треки")
     def channel(key): return gm.locator(f'.ma-output[data-channel="{key}"]')
+    assert outputs.is_hidden()
+    height=gm.locator(".ma-results").evaluate("el=>el.clientHeight")
+    dj.click()
+    assert gm.locator(".ma-results").evaluate("el=>el.clientHeight")<height
+    assert channel("music").locator(".ma-target").get_attribute("aria-pressed")=="true"
     row(0).locator(".ma-listen").drag_to(channel("music"))
     p.wait_for_function("!streams.music?.paused && streams.music?.src.endsWith('One/a.wav')")
     row(3).locator(".ma-listen").drag_to(channel("environment"))
@@ -623,6 +648,17 @@ with sync_playwright() as pw:
     assert gm.evaluate("""() => ['music','environment','interface'].every(c=>
       game.playlists.some(l=>l.channel===c && l.sounds.length===1 && l.sounds[0].channel===c &&
         l.sounds[0].playing && l.sounds[0].repeat===(c==='environment')))""")
+    click("Выбрать канал · Окружение")
+    dj.click()
+    assert outputs.is_hidden() and dj.get_attribute("aria-expanded")=="false"
+    assert gm.locator(".ma-results").evaluate("el=>el.clientHeight")==height
+    assert gm.locator(".ma-dj .ma-on").count()==1
+    assert p.evaluate("Object.values(streams).every(audio=>!audio.paused)")
+    click("Включить игрокам",row(1))
+    p.wait_for_function("live.src.endsWith('Two/a.wav') && !live.paused")
+    assert p.evaluate("streams.environment.src.endsWith('Same/c.wav') && !streams.environment.paused && !streams.interface.paused")
+    dj.click()
+    assert channel("music").locator(".ma-target").get_attribute("aria-pressed")=="true"
     click("Повторять · Музыка")
     p.wait_for_function("live.loop")
     click("Повторять · Музыка")
@@ -662,6 +698,11 @@ with sync_playwright() as pw:
     p.wait_for_function("streams.environment.paused && !live.paused")
     click("Стоп",gm.locator(".ma-deck"))
     gm.wait_for_function("game.playlists.every(list=>list.name==='Other'? list.sounds[0].playing : !list.sounds.length)")
+    assert gm.locator(".ma-dj .ma-on").count()==0
+    gm.evaluate("app.close()")
+    click("Music Atlas")
+    dj.wait_for()
+    assert outputs.is_hidden() and gm.evaluate("app.mixer.target==='music'")
     assert p.evaluate("scans.length===0")
     assert not any(re.search("catalog|webp|player.mjs|mixer.mjs|air.mjs|queue.mjs|library.mjs|editor.mjs|ui.mjs|navigation.mjs|absent|My%20Music",url) for url in player)
     assert not errors,errors
