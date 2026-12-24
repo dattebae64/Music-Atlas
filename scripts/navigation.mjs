@@ -344,7 +344,7 @@ export class Navigation {
     if(!tracks.length) {
       const msg=searching ? "Других совпадений нет" : this.mode==="favorites" ? "Добавьте треки звёздочкой рядом с названием." :
         this.mode==="history" ? "Здесь появятся треки из эфира." : children.length ? "Откройте подпапку или измените охват." :
-        p.config.standalone ? "Добавьте музыку в разделе «Управление → My Music»." :
+        p.config.standalone ? "Добавьте музыку в разделе «Управление → Каталог»." :
         "Откройте «Управление → Каталог» и нажмите «Обновить каталог».";
       view.append(el("p",msg,"ma-empty"));
     }
@@ -370,6 +370,7 @@ export class Navigation {
     const p=this.p, row=el("div",null,"ma-row");
     row.style.top="calc(var(--row) * "+i+")";
     row.track=track;
+    p.mixer.draggable(row,track,()=>this.selection(track));
     const preview=button("Предпрослушать только ГМу",()=>p.preview.play(track,this.selection(track)),null,null,"ma-listen");
     preview.onkeydown=e=>{
       if(!["ArrowUp","ArrowDown"].includes(e.key) || e.altKey || e.ctrlKey) return;
@@ -402,7 +403,7 @@ export class Navigation {
     }
     row.append(star,button("Воспроизвести следующим",()=>p.enqueue([track],true),"top"),
       button("В конец очереди",()=>p.enqueue([track]),"plus"),
-      button("Включить игрокам",()=>p.startSelection(this.selection(track)),"play","В эфир","ma-air"));
+      button("Включить игрокам",()=>p.mixer.send(track,this.selection(track)),"play","В эфир","ma-air"));
     return row;
   }
 }

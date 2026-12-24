@@ -1,3 +1,4 @@
+import { Mixer } from "./mixer.mjs";
 import { Editor } from "./editor.mjs";
 import { organize, emptyLibrary, libraryStore, catalogCopy } from "./library.mjs";
 import {el, icon, button, cover, label} from "./ui.mjs";
@@ -97,12 +98,12 @@ class Player extends foundry.applications.api.ApplicationV2 {
           <fieldset class="ma-library-fields">
           <h2>Каталог музыки</h2>
           <p class="ma-source"></p>
-          <div class="ma-path"><label>Папка в Data<input class="ma-root" placeholder="_RPG_Sorted"></label>
+          <div class="ma-path"><label>Папка в Data<input class="ma-root" placeholder="RPG_Music"></label>
             <label>JSON внутри папки<input class="ma-index" placeholder="MusicAtlas/catalog.json"></label>
           </div>
           <div class="ma-config-actions"><button type="button" class="ma-fetch ma-primary">Прочитать каталог</button>
           <button type="button" class="ma-remap">Другой формат JSON</button>
-          <button type="button" class="ma-only"><span>Только My Music</span></button></div>
+          <button type="button" class="ma-only"><span>Папка без JSON</span></button></div>
           <div class="ma-status" role="status"></div>
           <div class="ma-import">
             <button type="button" class="ma-open-file"><span>Открыть JSON с диска</span></button>
@@ -120,6 +121,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
         </div>
       </div>
       <div class="ma-shortcuts" hidden></div>
+      <div class="ma-outputs" role="group" aria-label="Каналы Foundry"></div>
       <div class="ma-preview" hidden>
         <div class="ma-audition"></div><div class="ma-cue">${meter("preview","ГМ")}<div class="ma-samples"></div></div>${volume("ma-private","Только ГМ")}
       </div>
@@ -157,7 +159,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
       catch(e) { error(e.message); }
     },null,n+"%"));
     this.splitters();
-    $(".ma-root").value = cfg?.root ?? "_RPG_Sorted";
+    $(".ma-root").value = cfg?.root ?? "RPG_Music";
     $(".ma-index").value = cfg?.file ?? "MusicAtlas/catalog.json";
     $(".ma-fetch").onclick = () => this.load();
     $(".ma-open-file").prepend(icon("folder"));
@@ -206,6 +208,8 @@ class Player extends foundry.applications.api.ApplicationV2 {
       e.preventDefault();
       e.stopPropagation();
     };
+    this.mixer ??= new Mixer(this,error);
+    this.mixer.attach();
     this.bindAudio();
     this.resize?.disconnect();
     this.resize = new ResizeObserver(()=>this.layout());
@@ -215,6 +219,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (this.catalog) this.nav.attach();
     else {
       this.restoreLevels();
+      this.air.recover();
       if (cfg?.standalone) this.personalOnly();
       else this.load({local:cfg?.local});
     }
@@ -235,6 +240,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     clearInterval(this.timer);
     this.resize?.disconnect();
     this.request?.abort();
+    this.mixer.clearDrag();
     this.panel = null;
     this.preview.stop();
     this.monitor.release();
@@ -273,6 +279,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
   layout() {
     if (!this.panel) return;
     const wide=this.panel.clientWidth>=700;
+    this.panel.classList.toggle("ma-short",this.panel.clientHeight<520);
     const crumbs=this.$(".ma-crumbs");
     if (this.lastWidth!==this.panel.clientWidth) {
       this.lastWidth=this.panel.clientWidth;
@@ -390,12 +397,14 @@ class Player extends foundry.applications.api.ApplicationV2 {
       const cfg={standalone:true,root:this.$(".ma-root").value.trim(),file:this.$(".ma-index").value.trim()};
       await this.accept({tree:{all:[]},skipped:0},cfg);
       if (open && this.panel) {
-        this.manage("My Music");
+        this.manage("Каталог");
       }
     } catch(e) { error(e.message); }
   }
   showSource() {
-    this.$(".ma-source").textContent=this.catalog && this.config.local
+    this.$(".ma-source").textContent=this.config?.standalone
+      ? "Работа без JSON. Для сканирования папки откройте «Каталог». Для перехода на JSON укажите пути ниже."
+      : this.catalog && this.config.local
       ? "Открыта копия из браузера. Чтобы вернуться к файлу на сервере, нажмите «Прочитать каталог»."
       : "Укажите папку относительно Foundry Data и путь к JSON внутри неё.";
   }
@@ -505,6 +514,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
   applyEdits(state) {
     this.edits=state;
     const catalog=this.catalog=organize(this.source,state);
+    this.mixer.reconnect();
     const byPath=new Map(catalog.all.map(t=>[t.path,t]));
     const update=t=>byPath.get(t?.path) ?? t;
     this.q.current=update(this.q.current);
@@ -547,15 +557,21 @@ class Player extends foundry.applications.api.ApplicationV2 {
     this.edits=edits;
     this.editKey=editKey;
     this.catalog = catalog;
+    this.mixer.reconnect();
     this.node = catalog.tree;
     this.recursive = true;
     this.qpage = 0;
     this.query = this.$(".ma-search").value = "";
     this.queueKey = cfg.standalone ? "queue:personal" : "queue:" + cfg.root + "/" + cfg.file;
     this.q = new Queue();
+    this.previousMode=null;
     try { this.q.restore(this.read(this.queueKey),catalog.all,catalog.folders); }
     catch { ui.notifications.warn("Music Atlas · Не удалось восстановить очередь"); }
     const current = this.air.recover();
+    if (this.air.doc?.repeat && this.q.mode!=="repeat") {
+      this.previousMode=this.q.mode;
+      this.q.mode="repeat";
+    }
     this.q.current = catalog.all.find(t => t.path === current) ?? null;
     if (!this.q.current || this.q.source?.live!==this.q.current.id) this.q.source=null;
     this.config = cfg;
@@ -580,7 +596,10 @@ class Player extends foundry.applications.api.ApplicationV2 {
     return list.slice(page*PAGE,(page+1)*PAGE);
   }
   markRows() {
+    const preview=this.$(".ma-audition .ma-air");
+    if (preview && this.preview.track) this.mixer.mark(preview,this.preview.track);
     for (const row of this.panel.querySelectorAll(".ma-row")) {
+      this.mixer.mark(row.querySelector(".ma-air"),row.track);
       row.classList.toggle("ma-playing",this.q.current === row.track);
       const listening = this.preview.track === row.track;
       const action = row.querySelector(".ma-listen");
@@ -645,10 +664,10 @@ class Player extends foundry.applications.api.ApplicationV2 {
         this.changed();
       };
       const row = el("div",null,"ma-queued");
-      row.draggable = true;
+      this.mixer.draggable(row,track);
       row.ondragstart = e => {
         this.drag = {items,i};
-        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.effectAllowed = "copyMove";
         e.dataTransfer.setData("text/plain", String(i));
       };
       row.ondragover = e => {
@@ -687,9 +706,13 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (track) this.$(".ma-toast").classList.remove("shown");
     this.$(".ma-preview-seek").scrubbing = null;
     this.$(".ma-audition").replaceChildren();
-    if (track) this.$(".ma-audition").append(icon("headphones"),label(track),
-      button("Остановить предпрослушивание",()=>this.preview.stop(),"close"));
-    if (track && !this.editor) this.$(".ma-audition").append(button("Вывести прослушиваемый трек в эфир",()=>this.startSelection(this.preview.selection ?? this.nav.fromFolder(track)),"radio","В эфир","ma-air"));
+    if (track) {
+      const info=label(track);
+      this.mixer.draggable(info,track,()=>this.preview.selection);
+      this.$(".ma-audition").append(icon("headphones"),info,
+        button("Остановить предпрослушивание",()=>this.preview.stop(),"close"));
+    }
+    if (track && !this.editor) this.$(".ma-audition").append(button("Вывести прослушиваемый трек в эфир",()=>this.mixer.send(track,this.preview.selection),"radio","В эфир","ma-air"));
     this.markRows();
     this.tick();
     if (this.fullSize) this.setPosition({height:track ? 218 : 143});
@@ -741,18 +764,30 @@ class Player extends foundry.applications.api.ApplicationV2 {
     mode.setAttribute("aria-label","После трека");
     mode.title="Когда закончится трек";
     for (const [k,v] of modes) mode.add(new Option(v,k,false,q.mode===k));
-    mode.onchange=()=>{q.mode=mode.value; this.changed();};
+    mode.onchange=()=>this.changeMode(mode.value);
     mode.disabled=this.busy;
-    this.$(".ma-transport").replaceChildren(
+    const repeat=button("Повторять · Музыка",()=>{
+      this.changeMode(q.mode==="repeat" ? this.previousMode ?? "loop" : "repeat");
+    },"repeat",null,"",this.busy);
+    repeat.setAttribute("aria-pressed",String(q.mode==="repeat"));
+    this.$(".ma-transport").replaceChildren(mode,
       button("Предыдущий",()=>this.transition("previous"),"previous",null,"",!q.history.length || this.busy),
       button(!air.active ? "Начать очередь" : air.paused ? "Продолжить" : "Пауза",
         ()=>air.active ? this.run(()=>air.pause()) : this.transition("next"),
         !air.active || air.paused ? "play" : "pause",null,"ma-primary",this.busy || !air.active && !q.upcoming.length),
       button("Следующий",()=>this.transition("next"),"next",null,"",!q.continuation(false) || this.busy),
-      button("Стоп",()=>this.stop(),"stop",null,"",!air.active && !this.busy),mode);
-    this.markRows();
+      button("Стоп",()=>this.stop(),"stop",null,"",!air.active && !this.busy),repeat);
+    this.mixer.update();
     this.nav?.markAir();
     this.tick();
+  }
+  changeMode(value) {
+    return this.run(async()=>{
+      if (this.q.mode!=="repeat") this.previousMode=this.q.mode;
+      if (this.air.active && (value==="repeat" || this.q.mode==="repeat")) await this.air.setRepeat(value==="repeat");
+      this.q.mode=value;
+      this.changed();
+    });
   }
   async run(fn) {
     if (this.busy) return;
@@ -792,7 +827,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (!plan) return;
     return this.run(async()=>{
       if (!this.editor && action!=="end") this.preview.stop();
-      try { await this.air.start(plan.current); }
+      try { await this.air.start(plan.current,this.q.mode==="repeat"); }
       catch(e) {
         if (action==="end") { await this.air.stop(); this.q.stop(); }
         throw e;

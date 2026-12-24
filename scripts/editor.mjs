@@ -122,14 +122,15 @@ export class Editor {
   render() {
     this.comparison?.abort();
     const tabs=element("div",null,"ma-edbar ma-tabs");
-    for (const tab of ["Настройки","Каталог","My Music","Папки","Дубликаты","Разбор","Скрытые"]) {
-      if (tab==="Каталог" && this.player.config?.standalone) continue;
+    for (const tab of ["Настройки","Каталог","Папки","Дубликаты","Разбор","Скрытые"]) {
       const link=action(tab,()=>{
         if (this.tab===tab) return;
         this.player.preview.stop();
         this.tab=tab;
         this.selected.clear();
         this.skipped=[];
+        this.sortSession=null;
+        this.extra=false;
         this.query="";
         this.page=0;
         this.render();
@@ -172,7 +173,7 @@ export class Editor {
     this.box.append(footer);
     if (settings) return;
     if (this.tab==="Дубликаты") this.duplicates();
-    else if (this.tab==="My Music" || this.tab==="Каталог") this.scanTab();
+    else if (this.tab==="Каталог") this.scanTab();
     else if (this.tab==="Разбор") this.sort();
     else this.folders();
   }
@@ -302,7 +303,8 @@ export class Editor {
         input.focus();
         input.setSelectionRange(input.value.lastIndexOf("/")+1,input.value.length);
       };
-      const fixed=!this.path || this.path==="My Music" || this.path===UNSORTED;
+      const personal=this.state.root && this.path===(this.state.personalName ?? "My Music");
+      const fixed=!this.path || personal || this.path===UNSORTED;
       manage.append(choose,action("+ Папка",()=>editFolder("new")),
         action("Переименовать",()=>editFolder("rename"),fixed),action("Удалить",()=>editFolder("remove"),fixed));
       this.body.append(manage);
@@ -389,8 +391,8 @@ export class Editor {
     const list=element("div",null,"ma-dup-list");
     controls.append(by,filter,pages);
     this.body.append(controls,element("p",this.matchBy==="path"
-      ? "Один и тот же файл указан несколько раз. Лишние строки можно убрать в исходном JSON."
-      : "Возможные повторы среди видимых треков. «Сверить файлы» загрузит только эту группу. Скрытие оставит файлы на диске."),list);
+      ? "Один файл указан в JSON несколько раз. Откройте его папку в Foundry или скопируйте путь от Data."
+      : "Сравните файлы или откройте их папки в Foundry. «Скрыть» убирает трек из списка и оставляет файл на диске."),list);
     const draw=()=>{
       this.comparison?.abort();
       const matches=this.query.trim() ? groups.filter(g=>search(g,this.query).length) : groups;
@@ -461,11 +463,34 @@ export class Editor {
           element("p",decodeURIComponent(t.path)));
         const listen=action("Прослушать",()=>this.player.preview.play(t));
         listen.prepend(icon("headphones"));
+        listen.setAttribute("aria-label","Прослушать");
         row.append(info,element("small",labels.get(t.path)),listen);
         if (paths.length>1) row.append(action("Скрыть",()=>{
           this.player.preview.stop();
           this.edit(s=>s.hidden.add(t.path));
         }));
+        const path=decodeURIComponent(t.path);
+        const open=action("Открыть папку",async()=>{
+          const Picker=foundry.applications.apps.FilePicker;
+          const dialog=new (Picker.implementation ?? Picker)({type:"audio",activeSource:"data",current:t.path});
+          await dialog.browse(path.slice(0,path.lastIndexOf("/")));
+          if (!dialog.rendered) await dialog.render({force:true});
+        },false,"ma-reveal");
+        open.prepend(icon("folder"));
+        open.setAttribute("aria-label","Открыть папку");
+        open.title="Открыть папку в Foundry · Data/"+path;
+        const copy=action("Скопировать путь",async()=>{
+          try {
+            await navigator.clipboard.writeText(path);
+            copy.replaceChildren(icon("check"));
+            setTimeout(()=>copy.replaceChildren(icon("copy")),1500);
+          } catch {
+            prompt("Скопируйте путь относительно Data",path);
+          }
+        });
+        copy.setAttribute("aria-label","Скопировать путь");
+        copy.replaceChildren(icon("copy"));
+        row.append(open,copy);
         card.append(row);
       }
       offset+=20;
@@ -475,9 +500,10 @@ export class Editor {
     return card;
   }
   scanTab() {
-    const catalog=this.tab==="Каталог";
+    const standalone=this.player.config.standalone;
+    const catalog=!standalone && !this.extra;
     const source=this.player.source;
-    const initial=catalog ? source.root : this.state.root || "My Music";
+    const initial=catalog ? source.root : this.state.root || (standalone ? this.player.config.root : "") || "RPG_Music";
     const root=field("Папка в Data",initial,()=>result.replaceChildren());
     const row=element("div",null,"ma-edbar"), result=element("div",null,"ma-diff");
     result.setAttribute("role","status");
@@ -512,7 +538,11 @@ export class Editor {
         const apply=action("Применить",()=>{
           if (catalog) return this.edit(s=>{s.additions=s.additions.concat(diff.added);});
           if (diff.lost.length && !confirm("Убрать из индекса отсутствующие треки ("+diff.lost.length+")? Файлы на диске не изменятся.")) return;
-          this.edit(s=>{s.root=path; s.personal=diff.personal;});
+          this.edit(s=>{
+            if (s.root!==path) s.personalName=path.split("/").at(-1);
+            s.root=path;
+            s.personal=diff.personal;
+          });
         },false,"ma-primary");
         result.append(apply);
         for (const [label,paths] of [["Добавятся",diff.added],["Пропали",diff.lost ?? []]]) {
@@ -551,74 +581,148 @@ export class Editor {
       exportRow.append(element("strong",count ? "Добавлено локально · "+count.toLocaleString("ru") :
         cfg.local ? "Копия в браузере" : "Каталог на сервере"),download);
       this.body.append(exportRow,element("p","«Сохранить» запишет изменения в этом браузере. «Скачать JSON» создаст копию в загрузках. Путь для замены файла на сервере — Data/"+cfg.root+"/"+cfg.file));
+      const extra=action("Дополнительная папка",()=>{this.extra=true;this.render();});
+      extra.prepend(icon("folder"));
+      this.body.append(extra,element("p",this.state.root ? "Подключена папка Data/"+this.state.root :
+        "Если часть музыки лежит вне каталога, подключите ещё одну папку без JSON."));
       return;
     }
-    this.body.append(element("h2","My Music · "+this.state.personal.length+" треков"),
-      element("p","Добавьте музыку в папку Foundry Data через проводник. Укажите её здесь и обновите индекс. Будут проверены имена файлов и подпапки только внутри выбранной папки."),row,result);
+    if (!standalone) this.body.append(action("К основному каталогу",()=>{this.extra=false;this.render();}));
+    this.body.append(element("h2",(standalone ? "Папка без JSON" : "Дополнительная папка")+" · "+this.view.all.filter(t=>t.id.startsWith(":")).length),
+      element("p","Укажите папку в Data и нажмите «Обновить папку». Атлас проверит её и все подпапки. Список хранится в браузере и не попадает в JSON."),row,result);
   }
   sort() {
     const options=this.options();
-    if (this.sortPath===null) this.sortPath=options.find(([p])=>fold(p).includes("неожидан"))?.[0] || this.path || "";
-    const origin=this.sortPath;
-    const source=element("div",null,"ma-edbar");
-    if (origin && !this.view.folders.has(origin)) options.unshift([origin,origin]);
-    source.append(element("small","Разобрать"),this.picker("Папка для разбора",[["","Выберите папку"],...options],origin,p=>{
-      this.sortPath=p; this.skipped=[]; this.player.preview.stop(); this.sort();
-    }));
-    const rows=origin ? this.view.folders.get(origin)?.all ?? [] : [];
-    const skipped=new Set(this.skipped);
-    this.current=rows.find(t=>!skipped.has(t.path));
-    const remaining=rows.reduce((n,t)=>n+!skipped.has(t.path),0);
+    const origin=this.sortPath ??= this.path || (this.view.folders.has(UNSORTED) ? UNSORTED : "");
+    const node=this.view.folders.get(origin);
+    if (!node) {
+      this.sortPath="";
+      return this.sort();
+    }
+    if (!this.sortSession || this.sortSession.origin!==origin) {
+      // Snapshot source paths so a move to a nested folder also counts as done.
+      this.sortSession={origin,groups:new Map(node.all.map(t=>[t.path,t.group]))};
+      this.skipped=[];
+      this.focusPath=null;
+    }
+    const {groups}=this.sortSession;
+    const left=new Map();
+    for (const t of node.all) {
+      if (groups.get(t.path)===t.group) left.set(t.path,t);
+    }
+    const moved=groups.size-left.size;
+    this.skipped=this.skipped.filter(path=>left.has(path));
+    for (const path of this.skipped) left.delete(path);
+    this.current=left.get(this.focusPath) ?? left.values().next().value;
+    const current=this.current;
+    const source=element("div",null,"ma-edbar ma-sort-source");
+    source.append(element("strong","1. Откуда"),this.picker("Папка для разбора",[["","Все папки"],...options],origin,path=>{
+      this.sortSession=null;
+      this.sortPath=path;
+      this.player.preview.stop();
+      this.sort();
+    }),
+      element("small","Осталось · "+left.size+"   Перенесено · "+moved+"   Пропущено · "+this.skipped.length));
     const card=element("div",null,"ma-sort-card");
-    card.append(element("small","Осталось · "+remaining+"   Пропущено · "+this.skipped.length),
-      element("h2",this.current?.title ?? (origin ? "Разбор завершён" : "Выберите папку")),element("p",this.current?.group ?? ""));
+    card.append(element("h3","2. Прослушайте трек"));
+    if (current) card.append(cover(current),element("h2",current.title),element("p",decodeURIComponent(current.path)));
+    else card.append(element("p",!groups.size ? "В этой папке нет треков." :
+      this.skipped.length ? "Остались пропущенные треки. Вернитесь к ним кнопкой «Назад»." : "Готово. Нажмите «Сохранить»."));
+    const listen=element("div",null,"ma-edbar");
+    listen.append(action("С начала",()=>this.fragment(false),!current),
+      action("С середины",()=>this.fragment(true),!current,"ma-primary"));
     const row=element("div",null,"ma-edbar");
     row.append(action("Назад",()=>{
-      this.skipped.pop(); this.sort(); this.fragment();
-    },!this.skipped.length),action("С середины",()=>this.fragment(),!this.current,"ma-primary"),
-      action("Пропустить",()=>{
-        this.skipped.push(this.current.path); this.sort(); this.fragment();
-      },!this.current));
-    if(this.current) card.prepend(cover(this.current));
-    card.append(row);
+      this.focusPath=this.skipped.pop();
+      this.advance();
+    },!this.skipped.length),action("Пропустить",()=>{
+      this.skipped.push(current.path);
+      this.advance();
+    },!current));
+    const auto=element("label",null,"ma-auto");
+    const toggle=element("input");
+    toggle.type="checkbox";
+    toggle.checked=this.autoPlay ?? true;
+    toggle.onchange=()=>{this.autoPlay=toggle.checked;};
+    auto.append(toggle,document.createTextNode("Слушать следующий автоматически"));
+    card.append(listen,row,auto);
+    const target=element("div",null,"ma-sort-target");
+    target.append(element("h3","3. Куда перенести"));
+    const targets=options.filter(([p])=>p!==current?.group);
+    const move=this.picker("Перенести в папку",targets,"",path=>this.assign(path),"Перенести в папку");
+    move.classList.add("ma-primary");
+    move.disabled=!current || !targets.length;
+    const create=action("Создать папку и перенести",()=>{
+      const sheet=this.sheet("Новая папка для трека");
+      const input=field("Путь папки","",()=>{});
+      const submit=action("Создать и перенести",()=>{
+        const path=folderPath(input.value);
+        if (this.view.folders.has(path)) throw Error("Папка уже существует");
+        this.dismiss();
+        this.assign(path);
+      },false,"ma-primary");
+      sheet.append(input,element("p","Для вложенных папок используйте /"),submit);
+      input.onkeydown=e=>{if(e.key==="Enter") submit.click();};
+      input.focus();
+    },!current);
+    create.setAttribute("aria-label",create.title);
+    create.replaceChildren(icon("plus"));
+    const actions=element("div",null,"ma-edbar");
+    actions.append(move,create);
+    target.append(actions,element("p","Трек переместится в Атласе. Аудиофайл останется на месте."));
     const pins=element("div",null,"ma-pins");
-    const targets=options.filter(([p])=>!origin || !inside(p,origin));
     for (const [i,path] of this.state.pins.entries()) {
       const pair=element("div",null,"ma-edbar");
-      const b=action((i+1)+" · "+path,()=>this.assign(path),!this.current || !!origin && inside(path,origin));
-      pair.append(b,action("×",()=>this.edit(s=>s.pins.splice(i,1))));
+      const b=action((i+1)+" · "+path,()=>this.assign(path),!current || path===current.group);
+      const unpin=action("Убрать закрепление",()=>this.edit(s=>s.pins.splice(i,1)));
+      unpin.replaceChildren(icon("close"));
+      pair.append(b,unpin);
       pins.append(pair);
     }
-    const add=element("div",null,"ma-edbar");
     const free=targets.filter(([p])=>!this.state.pins.includes(p));
     const dest=this.picker("Закрепить категорию",free,"",path=>this.edit(s=>s.pins.push(path)),"Закрепить папку");
     dest.disabled=!free.length || this.state.pins.length>=9;
-    add.append(dest);
+    target.append(element("strong","Быстрый перенос · 1–9"),pins,dest);
+    const list=element("div",null,"ma-sort-list");
+    for (const t of left.values()) {
+      if (list.childElementCount===12) break;
+      const item=action(t.title,()=>{this.focusPath=t.path; this.sort(); this.fragment();});
+      item.title=decodeURIComponent(t.path);
+      if (t===current) item.setAttribute("aria-current","true");
+      list.append(item);
+    }
     this.body.classList.add("ma-sorting");
-    this.body.replaceChildren(source,card,pins,add,element("p","Клавиши 1–9 переносят трек в закреплённую папку. Следующий фрагмент слышит только ГМ."));
+    this.body.replaceChildren(source,card,target,list);
+    this.body.scrollTop=0;
     this.box.focus({preventScroll:true});
   }
-  async fragment() {
+  advance() {
+    this.player.preview.stop();
+    this.sort();
+    if (this.autoPlay!==false) this.fragment();
+  }
+  async fragment(middle=this.middle ?? true) {
+    this.middle=middle;
     const preview=this.player.preview;
     preview.stop();
     const track=this.current;
     if (!track) return;
     await preview.play(track);
-    if (preview.track!==track) return;
+    if (!middle || preview.track!==track) return;
     const duration=preview.audio.duration;
     if (Number.isFinite(duration) && preview.seekable) {
-      try { preview.seek(duration/2); } catch { /* play from start if the server can't seek */ }
+      try { preview.seek(duration/2); } catch { /* use the beginning */ }
     }
   }
   assign(dest) {
-    if (!this.current || this.saving || this.sortPath && inside(dest,this.sortPath)) return;
-    // Keep an empty source selectable after its last track is sorted.
+    if (!this.current || this.saving || dest===this.current.group) return;
     const {path}=this.current;
+    this.player.preview.stop();
     this.edit(s=>{
       s.moves.set(path,dest);
       s.folders.add(dest);
       if (this.sortPath) s.folders.add(this.sortPath);
     });
-    this.fragment();
+    if (this.autoPlay!==false) this.fragment();
   }
 }

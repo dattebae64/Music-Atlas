@@ -344,3 +344,41 @@ test("repeat and single do not consume manual inserts, explicit next and previou
   assert.equal(q.current,c);
   assert.equal(q.continuation(),b);
 });
+
+test("recovery and stop respect the legacy music flag and isolate the three Foundry channels",async()=>{
+  const {Air,channels}=await import("../scripts/air.mjs");
+  const create=(channel,flag)=>{
+    const doc={playing:true,path:channel+".wav",volume:0.25,sound:new EventTarget(),
+      getFlag:(id,key)=>id==="music-atlas" && key==="live"};
+    const list={sounds:[doc],channel,getFlag:(id,key)=>id==="music-atlas" && key==="channel" && flag,
+      async stopSound(d){ d.playing=false; },
+      async deleteEmbeddedDocuments(){ this.sounds=[]; }};
+    doc.parent=list;
+    return list;
+  };
+  const names=Object.keys(channels);
+  const external=create("environment",undefined);
+  globalThis.game={user:{isGM:true,id:"gm"},users:{},playlists:[external,
+    ...names.map(channel=>create(channel,channel==="music" ? true : channel))]};
+  const airs=names.map(channel=>new Air(assert.fail,assert.fail,channel));
+  try {
+    assert.deepEqual(airs.map(air=>air.recover()),["music.wav","environment.wav","interface.wav"]);
+    await airs[1].stop();
+    assert.deepEqual(game.playlists.map(list=>list.sounds.length),[1,1,0,1]);
+    assert.ok(airs[0].doc.playing && airs[2].doc.playing && external.sounds[0].playing);
+  } finally { await Promise.all(airs.map(air=>air.stop())); }
+  assert.ok(external.sounds[0].playing);
+});
+
+test("folder scans use the chosen label while preserving existing personal library paths",()=>{
+  const state=emptyLibrary();
+  state.root="Extra/Recordings";
+  state.personal=["Extra/Recordings/Forest/wind.ogg"];
+  const source={tree:{all:[]}};
+  const old=organize(source,state).tree.all[0];
+  state.personalName="Recordings";
+  const fresh=organize(source,state).tree.all[0];
+  assert.equal(old.group,"My Music/Forest");
+  assert.equal(fresh.group,"Recordings/Forest");
+  assert.equal(old.path,fresh.path);
+});

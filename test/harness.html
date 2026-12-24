@@ -16,13 +16,18 @@ window.CONST = {PLAYLIST_MODES:{DISABLED:-1}};
 window.game = {user:{isGM:gm,id:gm?"gm":"p"}, world:{id:"test"},users:{activeGM:{id:"gm"}},audio:{locked:false},playlists:[]};
 let count = 0;
 const flag = function (id,key) { return this.flags[id]?.[key]; };
-window.listen = async function (state) {
-  if (!state?.playing) { window.live?.pause(); return; }
-  if (window.live?.getAttribute("src") !== "/" + state.path) {
-    window.live?.pause();
-    window.live = new Audio("/" + state.path);
+const keyFor=channel=>channel==="music" ? "mock-state" : "mock-"+channel;
+window.streams={};
+window.listen = async function (state,channel) {
+  let live=streams[channel];
+  if (!state?.playing) { live?.pause(); return; }
+  if (live?.getAttribute("src") !== "/" + state.path) {
+    live?.pause();
+    live=streams[channel]=new Audio("/" + state.path);
+    if(channel==="music") window.live=live;
   }
   live.volume = state.volume;
+  live.loop = state.repeat;
   if (!live.paused) return;
   live.currentTime = state.pausedTime ?? 0;
   try {
@@ -34,8 +39,12 @@ window.listen = async function (state) {
   catch(e) { if(e.name==="NotAllowedError") window.blocked=true; else if(e.name!=="AbortError") errors.push(e.message); }
 };
 if (!gm) {
-  const recover = () => listen(JSON.parse(localStorage.getItem("mock-state")));
-  window.addEventListener("storage",e=>{ if(e.key==="mock-state") recover(); });
+  const recover = key => {
+    for (const channel of ["music","environment","interface"]) {
+      if (!key || key===keyFor(channel)) listen(JSON.parse(localStorage.getItem(keyFor(channel))),channel);
+    }
+  };
+  window.addEventListener("storage",e=>recover(e.key));
   document.querySelector("#gesture").onclick = () => { window.unlocked=true; recover(); };
   recover();
 }
@@ -68,8 +77,10 @@ class Playlist {
       if ("volume" in patch) await new Promise(resolve=>setTimeout(resolve,window.volumeDelay || 0));
       if ("flags.music-atlas.paused" in patch) this.flags["music-atlas"].paused=patch["flags.music-atlas.paused"];
       Object.assign(this,patch);
-      const {playing,path,volume,pausedTime}=this;
-      localStorage.setItem("mock-state",JSON.stringify({playing,path,volume,pausedTime}));
+      hooks.updatePlaylistSound?.(this,patch);
+      const {playing,path,volume,pausedTime,channel,repeat}=this;
+      el.loop=repeat;
+      localStorage.setItem(keyFor(channel),JSON.stringify({playing,path,volume,pausedTime,repeat}));
       if (!playing) { el.pause(); return; }
       el.volume = volume;
       if (el.paused) { el.currentTime = pausedTime || 0; await el.play(); }
@@ -106,12 +117,14 @@ class ApplicationV2 {
 window.foundry={applications:{api:{ApplicationV2}},utils:{getRoute:p=>"/"+p},documents:{Playlist}};
 window.scans=[];
 foundry.applications.apps={FilePicker:class {
+  constructor(options) { this.options=options; }
+  async browse(dir) { window.revealed={...this.options,dir}; this.rendered=true; }
   static async browse(source,dir) {
     if(source!=="data" || !gm) throw Error("Invalid browse");
     scans.push(dir);
-    if(dir==="_RPG_Sorted") return {target:dir,dirs:[dir+"/Город"],files:[dir+"/catalog.json"]};
-    if(dir==="_RPG_Sorted/Город") return {target:dir,dirs:[dir+"/Ночь"],files:[dir+"/a.wav",dir+"/b.wav"]};
-    if(dir==="_RPG_Sorted/Город/Ночь") return {target:dir,dirs:[],files:[dir+"/c.wav",dir+"/Туман%20%231.ogg"]};
+    if(dir==="RPG_Music") return {target:dir,dirs:[dir+"/Город"],files:[dir+"/catalog.json"]};
+    if(dir==="RPG_Music/Город") return {target:dir,dirs:[dir+"/Ночь"],files:[dir+"/a.wav",dir+"/b.wav"]};
+    if(dir==="RPG_Music/Город/Ночь") return {target:dir,dirs:[],files:[dir+"/c.wav",dir+"/Туман%20%231.ogg"]};
     if(dir==="My Music") return {target:dir,dirs:["My%20Music/Неожиданное"],files:[]};
     if(window.partial) throw Error("Недоступная папка");
     return {target:dir,dirs:[],files:[dir+"/c.wav",dir+"/a.wav",dir+"/notes.txt"]};

@@ -34,13 +34,13 @@ for n in range(1,31):
             sections["tracks"].append(dict(folder=folder,title=branch+" "+sound,path=f"{folder}/{sound}.wav"))
 def handler(route):
     path = route.request.url.split("?")[0][len(URL):]
-    if path == "/_RPG_Sorted/MusicAtlas/catalog.json":
+    if path == "/RPG_Music/MusicAtlas/catalog.json":
         return route.fulfill(json=native)
-    if path == "/_RPG_Sorted/sections.json":
+    if path == "/RPG_Music/sections.json":
         return route.fulfill(json=sections)
-    if path == "/_RPG_Sorted/other.json":
+    if path == "/RPG_Music/other.json":
         return route.fulfill(json=data)
-    if path.startswith(("/_RPG_Sorted/","/My%20Music/")):
+    if path.startswith(("/RPG_Music/","/My%20Music/")):
         name = path.split("/")[-1]
         if name.endswith(".webp"): return route.fulfill(body=img.getvalue(),content_type="image/webp")
         if name in sounds:
@@ -124,7 +124,7 @@ with sync_playwright() as pw:
     assert gm.locator(".ma-scope select").input_value()=="direct"
     gm.locator(".ma-scope select").select_option("all")
     gm.locator(".ma-row img").first.evaluate("img=>img.decode()")
-    assert gm.locator(".ma-row img").first.get_attribute("src").startswith("/_RPG_Sorted/MusicAtlas/covers/")
+    assert gm.locator(".ma-row img").first.get_attribute("src").startswith("/RPG_Music/MusicAtlas/covers/")
     assert row(1).locator("img").count()==0
     assert not gm.locator(".ma-config").is_visible()
     click("Предпрослушать только ГМу",row(0))
@@ -214,10 +214,15 @@ with sync_playwright() as pw:
     for width in [560,690,760,860,1080]:
         gm.evaluate("w=>app.setPosition({width:w,height:500})",width)
         gm.wait_for_function("w=>document.querySelector('.ma-folders').hidden===(w<700)",arg=width)
-        assert gm.evaluate("""() => ['.ma-toolbar','.ma-preview','.ma-deck','.ma-scope','.ma-row'].every(sel=>{
+        assert gm.evaluate("""() => ['.ma-toolbar','.ma-outputs','.ma-preview','.ma-deck','.ma-scope','.ma-row'].every(sel=>{
             const el=document.querySelector(sel);
             return el.scrollWidth<=el.clientWidth+1;
         })"""),width
+        assert gm.evaluate("""() => {
+            const center=s=>{const r=document.querySelector(s).getBoundingClientRect();return r.x+r.width/2;};
+            return ['.ma-preview-seek','.ma-air-seek','.ma-transport .ma-primary','.ma-samples']
+              .every(s=>Math.abs(center(s)-center('.ma-panel'))<1);
+        }"""),width
     gm.evaluate("app.setPosition({width:1080,height:705})")
     click("Остановить предпрослушивание")
     gm.wait_for_function("!app.air.doc.sound.effects.length")
@@ -329,7 +334,9 @@ with sync_playwright() as pw:
     select_folder("Куда перенести","Сцена")
     assert gm.evaluate("app.editor.view.folders.get('Сцена').all.length===1")
     edit("Отменить")
-    edit("My Music")
+    edit("Каталог")
+    edit("Дополнительная папка")
+    editor.get_by_label("Папка в Data").last.fill("My Music")
     assert gm.evaluate("scans.length===0")
     edit("Обновить папку")
     edit("Применить")
@@ -339,6 +346,18 @@ with sync_playwright() as pw:
     editor.get_by_text("Недоступная папка",exact=False).wait_for()
     assert gm.evaluate("app.editor.state.personal.length===2")
     edit("Разбор")
+    select_folder("Папка для разбора","My Music/Неожиданное")
+    editor.locator(".ma-auto input").uncheck()
+    select_folder("Перенести в папку","Сцена")
+    assert gm.evaluate("app.editor.current.title==='c' && !app.preview.audio && !app.editor.state.pins.length")
+    edit("Отменить")
+    assert gm.evaluate("app.editor.current.title==='a'")
+    edit("Создать папку и перенести")
+    editor.get_by_label("Путь папки").fill("My Music/Неожиданное/Новая")
+    edit("Создать и перенести")
+    assert gm.evaluate("app.editor.current.title==='c' && app.editor.view.folders.get('My Music/Неожиданное/Новая').direct.length===1")
+    edit("Отменить")
+    editor.locator(".ma-auto input").check()
     select_folder("Закрепить категорию","Сцена")
     edit("С середины")
     gm.wait_for_function("app.preview.audio?.currentTime>=25")
@@ -383,15 +402,15 @@ with sync_playwright() as pw:
     click("Управление")
     edit("Каталог")
     folder=editor.locator(".ma-edbody").get_by_label("Папка в Data")
-    assert folder.input_value()=="_RPG_Sorted"
-    folder.fill("_RPG_Sorted_other")
+    assert folder.input_value()=="RPG_Music"
+    folder.fill("RPG_Music_other")
     edit("Обновить каталог")
     editor.get_by_text("Выберите папку внутри",exact=False).wait_for()
     assert gm.evaluate("scans.length===0")
-    folder.fill("_RPG_Sorted/Город/Ночь")
+    folder.fill("RPG_Music/Город/Ночь")
     edit("Обновить каталог")
     editor.locator("summary").click()
-    editor.get_by_text("_RPG_Sorted/Город/Ночь/Туман #1.ogg",exact=True).wait_for()
+    editor.get_by_text("RPG_Music/Город/Ночь/Туман #1.ogg",exact=True).wait_for()
     assert gm.evaluate("scans.length===1 && !app.edits.additions.length")
     edit("Применить")
     assert gm.evaluate("app.editor.view.additions.length===1 && app.catalog.additions.length===0")
@@ -418,9 +437,10 @@ with sync_playwright() as pw:
     gm.locator(".ma-search").fill("Туман")
     assert gm.locator(".ma-row").count()==1 and row(0).locator("strong").inner_text()=="Туман #1"
     click("Управление")
-    click("Только My Music")
+    click("Папка без JSON")
     editor.get_by_text("Обновить папку",exact=True).wait_for()
-    assert not editor.get_by_role("button",name="Каталог",exact=True).count()
+    assert editor.get_by_role("button",name="Каталог",exact=True).count()
+    editor.get_by_label("Папка в Data").last.fill("My Music")
     edit("Обновить папку")
     edit("Применить")
     edit("Сохранить")
@@ -436,7 +456,7 @@ with sync_playwright() as pw:
     assert not any("catalog.json" in url for url in logs[before:])
     gm.evaluate("app.setPosition({width:1080,height:740})")
     click("Управление")
-    gm.locator(".ma-root").fill("_RPG_Sorted")
+    gm.locator(".ma-root").fill("RPG_Music")
     gm.locator(".ma-index").fill("sections.json")
     click("Прочитать каталог")
     gm.locator(".ma-config").wait_for(state="hidden")
@@ -486,14 +506,14 @@ with sync_playwright() as pw:
     gm.route("**/MusicAtlas/catalog.json",lambda route: route.fulfill(status=404))
     gm.reload()
     click("Music Atlas")
-    gm.get_by_text("Foundry не нашёл Data/_RPG_Sorted/MusicAtlas/catalog.json",exact=False).wait_for()
+    gm.get_by_text("Foundry не нашёл Data/RPG_Music/MusicAtlas/catalog.json",exact=False).wait_for()
     assert gm.evaluate("!app.catalog && !scans.length")
     local={"base":"..","version":1,"tracks":[native["tracks"][0]]}
     with gm.expect_file_chooser() as picker:
         click("Открыть JSON с диска")
     picker.value.set_files(dict(name="catalog (1).json",mimeType="application/json",buffer=json.dumps(local).encode()))
     gm.locator(".ma-config").wait_for(state="hidden")
-    assert gm.evaluate("app.config.local && app.source.root==='_RPG_Sorted' && app.catalog.additions.length===1 && app.nav.stars.size===1")
+    assert gm.evaluate("app.config.local && app.source.root==='RPG_Music' && app.catalog.additions.length===1 && app.nav.stars.size===1")
     click("Управление")
     click("Прочитать каталог")
     gm.get_by_text("HTTP 404",exact=False).wait_for()
@@ -550,6 +570,11 @@ with sync_playwright() as pw:
     mode=editor.get_by_label("Критерий совпадения")
     mode.select_option("path")
     assert cards.count()==1 and not cards.get_by_role("button",name="Скрыть").count()
+    edit("Открыть папку")
+    assert gm.evaluate("revealed")==dict(type="audio",activeSource="data",current="RPG_Music/Same/c.wav",dir="RPG_Music/Same")
+    context.grant_permissions(["clipboard-read","clipboard-write"],origin=URL)
+    edit("Скопировать путь")
+    assert gm.evaluate("navigator.clipboard.readText()")=="RPG_Music/Same/c.wav"
     mode.select_option("artist")
     assert cards.count()==1 and cards.locator(".ma-dup-row").count()==2
     editor.get_by_label("Поиск по совпадениям").fill("Two")
@@ -581,8 +606,64 @@ with sync_playwright() as pw:
     edit("Сохранить")
     editor.wait_for(state="hidden")
     assert gm.evaluate("!app.edits.hidden.size && app.catalog.tree.all.length===5")
+    # Native PlaylistSound routing with three independent channels.
+    gm.evaluate("""async()=>{
+      app.setPosition({width:1060,height:725});
+      const ambient=await foundry.documents.Playlist.create({name:'Other',flags:{},channel:'environment'});
+      ambient.sounds.push({playing:true,getFlag:()=>false});
+    }""")
+    click("Все треки")
+    def channel(key): return gm.locator(f'.ma-output[data-channel="{key}"]')
+    row(0).locator(".ma-listen").drag_to(channel("music"))
+    p.wait_for_function("!streams.music?.paused && streams.music?.src.endsWith('One/a.wav')")
+    row(3).locator(".ma-listen").drag_to(channel("environment"))
+    p.wait_for_function("streams.environment?.loop && !streams.environment.paused")
+    row(1).locator(".ma-listen").drag_to(channel("interface"))
+    p.wait_for_function("streams.interface && Object.values(streams).every(audio=>!audio.paused)")
+    assert gm.evaluate("""() => ['music','environment','interface'].every(c=>
+      game.playlists.some(l=>l.channel===c && l.sounds.length===1 && l.sounds[0].channel===c &&
+        l.sounds[0].playing && l.sounds[0].repeat===(c==='environment')))""")
+    click("Повторять · Музыка")
+    p.wait_for_function("live.loop")
+    click("Повторять · Музыка")
+    p.wait_for_function("!live.loop")
+    slide('.ma-output[data-channel="environment"] input',0.24)
+    p.wait_for_function("streams.environment.volume===0.24 && streams.interface.volume!==0.24")
+    click("Пауза · Окружение")
+    p.wait_for_function("streams.environment.paused && !streams.interface.paused && !live.paused")
+    click("Продолжить · Окружение")
+    p.wait_for_function("!streams.environment.paused")
+    gm.wait_for_function("!app.mixer.layers.environment.busy")
+    gm.evaluate("app.mixer.layers.environment.air.doc.update({repeat:false,volume:0.31})")
+    assert gm.evaluate("!app.mixer.layers.environment.repeat && app.mixer.layers.environment.air.volume===0.31")
+    click("Повторять · Окружение")
+    gm.wait_for_function("!app.mixer.layers.environment.busy")
+    gm.evaluate("window.natural=app.mixer.layers.environment.air.doc")
+    gm.evaluate("natural.update({playing:false,pausedTime:2})")
+    gm.get_by_role("button",name="Продолжить · Окружение").wait_for()
+    gm.evaluate("natural.parent.playSound(natural)")
+    gm.get_by_role("button",name="Пауза · Окружение").wait_for()
+    gm.evaluate("natural.parent.stopSound(natural)")
+    gm.wait_for_function("!app.mixer.layers.environment.air.active")
+    gm.evaluate("natural.parent.playSound(natural)")
+    gm.wait_for_function("app.mixer.layers.environment.air.active")
+    click("Выбрать канал · Интерфейс")
+    click("Предпрослушать только ГМу",row(2))
+    gm.wait_for_function("app.preview.audio?.currentTime>0")
+    click("Включить игрокам · Интерфейс",gm.locator(".ma-preview"))
+    p.wait_for_function("streams.interface.src.endsWith('b.wav') && !streams.interface.paused")
+    gm.wait_for_function("!app.preview.audio && !app.mixer.layers.interface.busy && !app.mixer.layers.interface.air.active")
+    assert p.evaluate("!streams.environment.paused && !live.paused && streams.interface.paused")
+    click("Запустить снова · Интерфейс")
+    p.wait_for_function("!streams.interface.paused")
+    click("Стоп · Интерфейс")
+    p.wait_for_function("streams.interface.paused")
+    click("Стоп · Окружение")
+    p.wait_for_function("streams.environment.paused && !live.paused")
+    click("Стоп",gm.locator(".ma-deck"))
+    gm.wait_for_function("game.playlists.every(list=>list.name==='Other'? list.sounds[0].playing : !list.sounds.length)")
     assert p.evaluate("scans.length===0")
-    assert not any(re.search("catalog|webp|player.mjs|air.mjs|queue.mjs|library.mjs|editor.mjs|ui.mjs|navigation.mjs|absent|My%20Music",url) for url in player)
+    assert not any(re.search("catalog|webp|player.mjs|mixer.mjs|air.mjs|queue.mjs|library.mjs|editor.mjs|ui.mjs|navigation.mjs|absent|My%20Music",url) for url in player)
     assert not errors,errors
     print("PASS",len(logs),"GM requests,",len(player),"player requests, no catalog, covers or private preview")
     browser.close()

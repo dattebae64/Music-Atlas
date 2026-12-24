@@ -44,6 +44,8 @@ function level(value) {
   return Math.max(0, Math.min(1, value));
 }
 
+export const channels = {music:"Музыка",environment:"Окружение",interface:"Интерфейс"};
+
 export class Air {
   doc = null;
   volume = 0.5;
@@ -53,12 +55,15 @@ export class Air {
   #volumeTimer;
   #writing;
   #token = 0;
-  constructor(ended, error) {
+  constructor(ended, error, channel="music") {
+    this.channel=channel;
+    // The original music playlist uses the boolean true as its ownership flag.
+    this.flag=channel==="music" ? true : channel;
     this.ended = ended;
     this.error = error;
   }
   get list() {
-    return game.playlists.find(p => p.getFlag(ID, "channel") === true);
+    return game.playlists.find(p => p.getFlag(ID, "channel") === this.flag);
   }
   get elapsed() {
     return this.doc?.playing ? this.doc.sound?.currentTime || 0 : this.doc?.pausedTime || 0;
@@ -117,8 +122,25 @@ export class Air {
     };
     inspect();
   }
+  // Track native sidebar edits without writing them back to Foundry.
+  reflect(doc,change,deleted) {
+    if (doc!==this.doc) return;
+    if ("volume" in change && !this.#writing && !this.#volumeTimer) this.volume=doc.volume;
+    else if (!deleted && !("repeat" in change || "playing" in change)) return;
+    if (deleted || "playing" in change) {
+      if (!deleted && doc.playing) this.#listen();
+      else {
+        this.#detach();
+        if (deleted || !doc.pausedTime) {
+          this.doc=null;
+          this.#duration=0;
+        }
+      }
+    }
+    return true;
+  }
   cancel() { this.#probe?.abort(); }
-  async start(track) {
+  async start(track, repeat=false) {
     control();
     if (game.audio.locked) throw Error("Разблокируйте звук Foundry щелчком в окне игры");
     this.#probe = new AbortController();
@@ -127,16 +149,16 @@ export class Air {
     finally { this.#probe = null; }
     control();
     const list = this.list ?? await foundry.documents.Playlist.create({
-      name: "Music Atlas · Эфир", mode: CONST.PLAYLIST_MODES.DISABLED,
-      flags: { [ID]: { channel: true } }
+      name: "Music Atlas · "+channels[this.channel], mode: CONST.PLAYLIST_MODES.DISABLED, channel:this.channel,
+      flags: { [ID]: { channel: this.flag } }
     });
     if (!list || list.sounds.some(s => s.getFlag(ID, "live") !== true))
       throw Error("В служебном плейлисте посторонние записи. Перенесите их перед запуском.");
     await this.stop();
     // Fresh document identity prevents a late 'end' from advancing a replacement.
     const [doc] = await list.createEmbeddedDocuments("PlaylistSound", [{
-      name: "Music Atlas", path: track.path, volume: this.volume,
-      repeat: false, playing: false, fade: 0, flags: { [ID]: { live: true, duration: Number.isFinite(duration) ? duration : 0 } }
+      name: "Music Atlas · "+channels[this.channel], path: track.path, volume: this.volume,
+      channel: this.channel, repeat, playing: false, fade: 0, flags: { [ID]: { live: true, duration: Number.isFinite(duration) ? duration : 0 } }
     }]);
     this.doc = doc;
     this.#duration = Number.isFinite(duration) ? duration : 0;
@@ -149,6 +171,10 @@ export class Air {
       throw e;
     }
   }
+  async setRepeat(repeat) {
+    control();
+    if (this.doc) await this.doc.update({repeat});
+  }
   async pause() {
     control();
     const doc = this.doc;
@@ -156,6 +182,7 @@ export class Air {
     if (this.paused) {
       await doc.parent.playSound(doc);
       this.#listen();
+      if (doc.getFlag(ID,"paused")) await doc.update({"flags.music-atlas.paused":false});
     } else {
       this.#detach();
       try { await doc.update({ playing: false, pausedTime: this.elapsed, "flags.music-atlas.paused": true }); }

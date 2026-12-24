@@ -129,24 +129,27 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-qpages { justify-content:center }
   .ma-empty { padding:24px; text-align:center; color:var(--muted) }
   .ma-empty strong { margin:8px 0 }
-  .ma-deck,.ma-preview { display:grid; flex:none; grid-template-columns:minmax(0,1.05fr) minmax(210px,1.3fr) minmax(190px,1fr); align-items:center; gap:20px; padding:10px 20px; background:var(--surface); border-top:1px solid #ffffff12 }
+  .ma-deck,.ma-preview { display:grid; flex:none; grid-template-columns:minmax(0,1fr) clamp(286px,38%,500px) minmax(0,1fr); align-items:center; gap:20px; padding:10px 20px; background:var(--surface); border-top:1px solid #ffffff12 }
   .ma-current[title]:not([title=""]) { cursor:pointer }
   .ma-current .ma-art { width:55px; height:55px; border-radius:9px; margin-right:5px }
   .ma-live { font-size:10px; font-weight:700; letter-spacing:1.2px; text-transform:uppercase }
   .ma-active .ma-live { color:var(--accent) }
   .ma-active .ma-live::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor; margin-right:5px; vertical-align:middle }
-  .ma-transport { justify-content:center; gap:10px }
+  .ma-transport { display:grid; grid-template-columns:1fr auto auto auto 1fr; gap:5px }
+  .ma-transport > :nth-child(5) { justify-self:start; grid-area:1/5 }
+  .ma-transport > :nth-child(6) { justify-self:start; grid-area:1/5; margin-left:34px }
   .ma-transport button.ma-primary { width:38px; height:38px; border-radius:50% }
   .ma-transport .ma-primary svg { width:19px; height:19px }
   .ma-meter { font-variant-numeric:tabular-nums; margin-top:3px }
-  .ma-meter small { flex:none }
+  .ma-meter small { flex:0 0 42px }
+  .ma-meter .ma-at { text-align:right }
   .ma-right { justify-content:end; gap:5px }
   .ma-right > div { flex:none }
   .ma-right .ma-level { flex:1 }
   .ma-right .ma-queue-toggle button { padding:0 6px }
   .ma-level { display:grid; width:100%; max-width:145px; grid-template-columns:1fr auto; color:var(--muted); font-size:11px; margin:0; justify-self:end }
   .ma-level output { font-variant-numeric:tabular-nums; color:var(--ink) }
-  .ma-preview { background:#123335; padding-block:6px; grid-template-columns:minmax(0,1.35fr) minmax(165px,1fr) minmax(114px,.65fr) }
+  .ma-preview { background:#123335; padding-block:6px }
   .ma-preview .ma-audition { color:var(--live) }
   .ma-preview .ma-audition small { display:none }
   .ma-preview .ma-label strong { font-size:13px }
@@ -217,8 +220,6 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
 @container (max-width:690px) {
   #music-atlas .ma-panel {
     .ma-scope > small,.ma-current .ma-art,.ma-locate,.ma-mute,.ma-audition > .ma-i { display:none }
-    .ma-deck { grid-template-columns:1fr minmax(174px,1.3fr) 145px }
-    .ma-preview { grid-template-columns:1.5fr 1fr 90px }
     .ma-actions button { padding:0 6px; gap:3px }
     .ma-actions .ma-i { display:none }
     .ma-scope select { max-width:142px }
@@ -254,12 +255,16 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-panel .ma-editor button { padding:0 6px; height:29px; font-size:12px; }
   .ma-panel .ma-editor .ma-edbody { padding:6px 0; }
 }
-.ma-editor .ma-sorting { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);
-  grid-template-rows:auto auto 1fr; align-content:start; align-items:start; gap:7px 12px; }
-.ma-sorting .ma-sort-card { grid-row:2/4; grid-column:1; padding:9px; gap:4px; }
-.ma-sorting .ma-pins { grid-column:2; grid-row:2/4; }
-.ma-sorting > p { grid-column:1/-1; }
+.ma-editor .ma-sorting { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  align-content:start; align-items:start; gap:12px 20px; }
+.ma-sorting .ma-sort-source,.ma-sorting .ma-sort-list { grid-column:1/-1; }
 .ma-sorting .ma-sort-card .ma-edbar { justify-content:center; }
+.ma-sorting .ma-sort-card p { text-align:center; }
+.ma-sorting .ma-sort-target { display:grid; gap:11px; }
+.ma-sorting .ma-sort-target > strong { margin-top:10px; }
+.ma-sorting .ma-sort-list { display:flex; gap:5px; overflow-x:auto; padding-block:4px; scrollbar-width:thin; }
+.ma-sorting .ma-sort-list button { max-width:210px; }
+.ma-sorting .ma-auto { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
 @container (max-width:819px) {
   .ma-panel .ma-sorting button { font-size:12px; height:28px; padding:0 6px; }
   .ma-panel .ma-sorting h2 { font-size:16px; }
@@ -381,8 +386,7 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
   .ma-scene-link button:has(> svg:only-child) { height:27px; width:27px; border-right:1px solid #ffffff0f }
   .ma-scene-link .ma-i { width:14px }
   .ma-scene-link .ma-i-play { width:11px; color:var(--accent) }
-  .ma-transport { gap:5px }
-  select.ma-mode { height:27px; font-size:11px; padding:0 3px; cursor:pointer; max-width:108px; color:var(--ink); margin-left:3px }
+  select.ma-mode { height:27px; font-size:11px; padding:0 3px; cursor:pointer; max-width:108px; color:var(--ink); justify-self:end; width:100% }
   .ma-samples { display:flex; align-items:center; justify-content:center; gap:5px }
   .ma-samples button { height:21px; padding:0 6px; font-size:11px; color:var(--live); background:#ffffff0b }
   .ma-program:not(:empty) { padding:10px 12px; margin:0 0 8px; border-radius:9px; background:#203537; line-height:1.55 }
@@ -408,8 +412,10 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
     .ma-transport { gap:0 }
     .ma-transport button:has(> svg:only-child) { width:25px; height:29px }
     .ma-transport button.ma-primary { width:30px }
-    .ma-deck { grid-template-columns:1fr minmax(205px,1.3fr) 130px }
-    select.ma-mode { width:94px; font-size:10px }
+    .ma-transport > :nth-child(6) { margin-left:26px }
+    .ma-audition .ma-air span { display:none }
+    .ma-deck,.ma-preview { grid-template-columns:minmax(0,1fr) 238px minmax(0,1fr) }
+    select.ma-mode { max-width:100%; font-size:10px }
   }
 }
 @container (max-width:575px) {
@@ -423,5 +429,71 @@ button.music-atlas-launch.icon svg { width:1.15rem; height:1.15rem; pointer-even
     .ma-row .ma-locate { display:none }
     .ma-row .ma-listen { gap:7px }
     .ma-branch-head { padding-inline:3px; gap:2px }
+  }
+}
+
+#music-atlas .ma-panel {
+  button:active:not(:disabled) { transform:translateY(1px); box-shadow:inset 0 0 0 2px #fff6 }
+  .ma-transport button[aria-pressed=true],.ma-output button[aria-pressed=true] { color:var(--accent); background:var(--tint) }
+  .ma-row:has(.ma-listen[aria-pressed=true]) { background:#153339; box-shadow:inset 3px 0 var(--live) }
+  button.ma-air.ma-on { color:var(--live); background:#163b3a }
+  .ma-row[draggable],.ma-audition .ma-label[draggable] { cursor:grab }
+  .ma-outputs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:6px 12px; border-top:1px solid var(--line); flex:none; background:#10151d }
+  &.ma-mini .ma-outputs,&.ma-editing .ma-outputs { display:none }
+  .ma-output { display:flex; align-items:center; gap:2px; padding:3px 7px 3px 3px; border-radius:9px; background:var(--surface); border:1px solid var(--line) }
+  .ma-output button:has(> svg:only-child) { width:27px; height:28px }
+  .ma-output .ma-i { width:15px; height:15px }
+  .ma-output .ma-target { justify-content:start; text-align:left; height:38px; flex:1; padding:2px 8px; background:none }
+  .ma-output .ma-target strong { font-size:12px; font-weight:650 }
+  .ma-output .ma-target small { margin-top:1px; font-size:11px }
+  .ma-output:has([aria-pressed=true].ma-target) { border-color:#ae8854 }
+  .ma-output.ma-on .ma-target small { color:var(--live) }
+  .ma-output.ma-on .ma-target small::before { content:"● "; font-size:9px }
+  .ma-output input[type=range] { flex:0 1 24%; margin:0 4px }
+  &.ma-dragging .ma-output { border:1px dashed var(--live) }
+  &.ma-dragging .ma-output.ma-over { border-style:solid; background:#1b5449; box-shadow:inset 0 0 0 1px var(--live) }
+}
+@container (max-width:900px) {
+  #music-atlas .ma-panel {
+    .ma-outputs { gap:4px; padding:4px }
+    .ma-output { display:grid; grid-template-columns:repeat(3,24px) minmax(0,1fr); gap:0 1px; padding:2px 4px }
+    .ma-output .ma-target { grid-column:1/-1; height:32px; padding:1px 5px }
+    .ma-output:first-child .ma-target { height:100% }
+    .ma-output button:has(> svg:only-child) { height:23px; width:24px }
+    .ma-output input[type=range] { grid-column:4; margin:0; width:100% }
+    .ma-audition { gap:3px }
+    .ma-audition .ma-air { padding:0 6px }
+  }
+}
+#music-atlas .ma-panel {
+  .ma-sorting .ma-sort-list button[aria-current] { color:var(--live); background:#153339 }
+  .ma-sorting .ma-auto input { width:16px; height:16px; accent-color:var(--live); appearance:auto; padding:0 }
+  .ma-dup-row button.ma-reveal { color:var(--ink); background:var(--raised) }
+  .ma-personal > button { align-self:start }
+}
+@container (max-width:820px) {
+  #music-atlas .ma-panel {
+    .ma-dup-row { flex-wrap:wrap; gap:4px; padding:8px }
+    .ma-dup-row > div { flex-basis:100% }
+    .ma-dup-row small { margin-right:auto }
+  }
+}
+#music-atlas .ma-panel.ma-short {
+  .ma-toolbar { height:39px }
+  .ma-results { --row:35px }
+  .ma-row .ma-art,.ma-row .ma-listen > .ma-i { width:30px; height:30px }
+  .ma-label { line-height:1.13 }
+  .ma-row .ma-listen { gap:8px }
+  .ma-shortcuts { padding-block:2px }
+  .ma-scope { padding-block:3px }
+}
+@container (max-width:550px) {
+  #music-atlas .ma-panel.ma-short {
+    .ma-scope { flex-wrap:nowrap }
+    .ma-scope select { flex:1 }
+    .ma-scope h2 { max-width:32% }
+    .ma-scope > small,.ma-actions button span { display:none }
+    .ma-actions button { padding:0; width:27px }
+    .ma-actions button .ma-i { display:block }
   }
 }

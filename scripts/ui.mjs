@@ -6,6 +6,10 @@ export function el(tag, text, cls) {
   return node;
 }
 const paths = {
+  repeat:"M4 10V8a3 3 0 013-3h13l-3-3m3 3-3 3M20 14v2a3 3 0 01-3 3H4l3 3m-3-3 3-3",
+  tree:"M12 2 5 11h3l-5 7h18l-5-7h3zM12 18v4",
+  bolt:"M14 2 4 14h7l-1 8 10-12h-7z",
+  copy:"M9 8h11v13H9zM15 5V3H4v13h2",
   star:"m12 2 3.09 6.26 6.91 1-5 4.88 1.18 6.86L12 17.76 5.82 21 7 14.14 2 9.26l6.91-1z",
   home:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   history:"M3 5v6h6M3.3 10a9 9 0 1 1 2 8M12 7v5l3 2",

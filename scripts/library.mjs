@@ -96,11 +96,11 @@ export function compareScan(source, state, files) {
     duplicates:files.length-personal.length};
 }
 
-function personalTrack(file,root) {
+function personalTrack(file,root,name) {
   const parts=file.slice(root.length+1).split("/");
   const title=parts.pop().replace(/\.[^.]*$/,"");
-  const group=["My Music",...parts].join("/");
-  return {id:":"+file,path:encodePath(file),title,group,category:"My Music",artist:"",album:"",
+  const group=[name,...parts].join("/");
+  return {id:":"+file,path:encodePath(file),title,group,category:name,artist:"",album:"",
     cover:null,key:fold([title,group,file].join(" "))};
 }
 
@@ -147,9 +147,11 @@ export function organize(source,state) {
     additions.push(path);
     add(track);
   }
-  if (state.root) ensure("My Music");
+  // Keep the original internal folder path for existing pins and moves.
+  const personalName=state.personalName ?? "My Music";
+  if (state.root) ensure(personalName);
   for (const file of state.personal) {
-    if (inside(file,state.root) && audioFile(file) && !seen.has(encodePath(file))) add(personalTrack(file,state.root));
+    if (inside(file,state.root) && audioFile(file) && !seen.has(encodePath(file))) add(personalTrack(file,state.root,personalName));
   }
   for (const path of state.folders) ensure(path);
   const unmatched=new Set([...state.moves.keys(),...state.hidden].filter(p=>!seen.has(p)));

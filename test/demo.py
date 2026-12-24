@@ -12,11 +12,9 @@ mock = mock.replace('location.search === "?gm"', 'true').replace('new Audio("/" 
 mock = mock.replace('document.body.append(this.element)','document.querySelector("main").append(this.element)')
 mock = mock.replace('innerHeight-55,710','innerHeight-100,780')
 mock = mock.replace('id:"test"', 'id:"offline-demo"')
-mock = mock.replace("  static async browse",'''  constructor(opts) {this.pick=()=>opts.callback("My Music");}
-  render(){this.pick();}
-  static async browse''')
+mock = mock.replace("  static async browse",'  render(){this.options.callback?.("My Music");}\n  static async browse')
 modules = []
-for name in ["catalog","queue","air","ui","library","editor","navigation","player"]:
+for name in ["catalog","queue","air","ui","library","editor","navigation","mixer","player"]:
     code = (root / "scripts" / (name+".mjs")).read_text()
     exports = re.findall(r'export (?:async )?(?:class|function|const) (\w+)',code)
     code = re.sub(r'import (\{[^}]+\}) from "\./(\w+)\.mjs";',r'const \1 = atlas.\2;',code)
