@@ -290,6 +290,8 @@
   .ma-picker .ma-scroll .ma-edbar:hover { background:#ffffff0b; border-radius:6px }
   .ma-personal { padding:clamp(8px,5%,60px) max(10px,calc((100% - 620px)/2)); gap:15px }
   .ma-personal p { line-height:1.55 }
+  .ma-personal .ma-export { justify-content:space-between; border-top:1px solid var(--line); padding-top:15px }
+  .ma-personal .ma-diff:empty { display:none }
   .ma-sorting .ma-sort-card { background:#1b2736; padding:20px; gap:10px; border-radius:13px }
   .ma-sort-card .ma-art { width:100px; height:100px; border-radius:12px }
   .ma-sort-card .ma-art .ma-i { width:35px; height:35px }

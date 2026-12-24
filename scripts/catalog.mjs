@@ -21,31 +21,36 @@ export function search(rows, query) {
 function folder(name, path) {
   return { name, path, children: new Map(), direct: [], all: [] };
 }
-export function index(rows, root) {
+function makeTrack(row, base) {
+  const file = encodePath(row.file);
+  const path = base + "/" + file;
+  const parts = row.file.split("/");
+  const filename = parts.pop();
+  const folderPath = Array.isArray(row.folder) ? row.folder.join("/") : row.folder;
+  const names = folderPath ? String(folderPath).split("/").filter(Boolean) : parts;
+  if (names.length > 64) throw Error("Слишком много уровней");
+  const title = String(row.title || filename.replace(/\.[^.]*$/, ""));
+  const artist = String(row.artist || "");
+  const album = String(row.album || "");
+  const group = names.join("/");
+  let cover = null;
+  if (/\.webp$/i.test(row.cover)) {
+    try { cover = base + "/" + encodePath(row.cover); } catch { /* use fallback */ }
+  }
+  return { id: row.file, path, cover, title, artist, album, group,
+    category: String(row.category || ""),
+    key: fold([title, artist, album, group, row.category, row.file].join(" ")) };
+}
+
+export function index(rows, root, allowEmpty = false) {
   const tree = folder("Вся музыка", "");
   const base = rootPath(root);
   let skipped = 0, missing = 0;
   for (const row of rows) {
     try {
-      const file = encodePath(row.file);
-      const path = base + "/" + file;
-      const parts = row.file.split("/");
-      const filename = parts.pop();
-      const folderPath = Array.isArray(row.folder) ? row.folder.join("/") : row.folder;
-      const names = folderPath ? String(folderPath).split("/").filter(Boolean) : parts;
-      if (names.length > 64) throw Error("Слишком много уровней");
-      const title = String(row.title || filename.replace(/\.[^.]*$/, ""));
-      const artist = String(row.artist || "");
-      const album = String(row.album || "");
-      const group = names.join("/");
-      let cover = null;
-      if (/\.webp$/i.test(row.cover)) {
-        try { cover = base + "/" + encodePath(row.cover); } catch { /* use fallback */ }
-      }
-      if (!cover) missing++;
-      const track = { id: row.file, path, cover, title, artist, album, group,
-        category: String(row.category || ""),
-        key: fold([title, artist, album, group, row.category, row.file].join(" ")) };
+      const track = makeTrack(row, base);
+      if (!track.cover) missing++;
+      const names = track.group ? track.group.split("/") : [];
       let node = tree;
       node.all.push(track);
       for (const name of names) {
@@ -56,8 +61,8 @@ export function index(rows, root) {
       node.direct.push(track);
     } catch { skipped++; }
   }
-  if (!tree.all.length) throw Error("Нет доступных треков. Проверьте столбец путей и корень.");
-  return { tree, skipped, missing };
+  if (!tree.all.length && !allowEmpty) throw Error("Нет доступных треков. Проверьте столбец путей и корень.");
+  return { tree, skipped, missing, root };
 }
 
 // Generic JSON importer. No inferred field names or silent column assignments.
@@ -95,16 +100,46 @@ export function nativeRoot(root, file, base) {
   return [root, ...parts].join("/");
 }
 
+function nativeCatalog(data, cfg) {
+  return !cfg.manual && Array.isArray(data?.tracks) &&
+    (!data.tracks.length || data.tracks.some(t => typeof t?.path === "string"));
+}
+
 export function parseCatalog(data, cfg) {
-  if (!cfg.manual && Array.isArray(data?.tracks) && data.tracks.some(t => typeof t?.path === "string")) {
+  if (nativeCatalog(data, cfg)) {
     const root = nativeRoot(cfg.root, cfg.file, data.base);
     const rows = data.tracks.map(t => ({
       file: t?.path, title: t?.title, artist: t?.artist, album: t?.album,
       cover: t?.cover, folder: t?.folder || t?.folders, category: t?.category
     }));
-    return index(rows, root);
+    return index(rows, root, !rows.length);
   }
   const rows = arrays(data).get(cfg.map?.list);
   if (!rows?.some(row => typeof row?.[cfg.map.file] === "string")) return null;
   return index(importRows(data, cfg.map), cfg.root);
+}
+
+// Local additions use the same path, id and folder rules as a native JSON row.
+export function catalogAddition(root, path) {
+  if (!path.startsWith(root+"/")) throw Error("Файл вне папки каталога");
+  return makeTrack({file:path.slice(root.length+1)}, rootPath(root));
+}
+
+// Merge into a fresh copy from the server so unrelated fields and edits survive.
+export function extendCatalog(data, cfg, root, paths) {
+  const native = nativeCatalog(data, cfg);
+  const base = native ? nativeRoot(cfg.root, cfg.file, data.base) : cfg.root;
+  const list = native ? "tracks" : cfg.map?.list;
+  const file = native ? "path" : cfg.map?.file;
+  const rows = arrays(data).get(list);
+  if (base !== root || !rows || !file || (rows.length && !rows.some(r => typeof r?.[file] === "string")))
+    throw Error("Формат или папка каталога изменились. Прочитайте каталог заново.");
+  const known = new Set(rows.map(r => r?.[file]));
+  for (const path of paths) {
+    const {id, title, group} = catalogAddition(root, path);
+    if (known.has(id)) continue;
+    known.add(id);
+    rows.push(native ? {path:id, title, folder:group} : {[file]:id});
+  }
+  return data;
 }

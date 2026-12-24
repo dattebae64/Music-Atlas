@@ -1,10 +1,10 @@
-import {encodePath, rootPath, fold} from "./catalog.mjs";
+import {catalogAddition, encodePath, rootPath, fold} from "./catalog.mjs";
 
 export const UNSORTED = "Неразобранное";
 export const audioFile = path => /\.(?:mp3|wav|ogg|flac|m4a|opus|webm|aac)$/i.test(path);
 export const inside = (path, parent) => path === parent || path.startsWith(parent+"/");
 export const emptyLibrary = () => ({
-  revision:0, root:"", personal:[], folders:new Set(),
+  revision:0, root:"", personal:[], additions:[], folders:new Set(),
   moves:new Map(), hidden:new Set(), pins:[]
 });
 
@@ -18,7 +18,7 @@ export function folderPath(value) {
 // Foundry may return already encoded paths. Decode once, then apply our Data boundary.
 export function dataPath(value) {
   if (typeof value !== "string" || /%(2f|5c|00)/i.test(value)) throw Error("Некорректный путь в Data");
-  const raw = decodeURIComponent(value.replace(/\/$/,""));
+  const raw = decodeURIComponent(value.replace(/\/$/,"").replace(/%(?![\da-f]{2})/gi,"%25"));
   rootPath(raw);
   return raw;
 }
@@ -35,18 +35,32 @@ export async function scanFolder(root, browse, progress=()=>{}) {
       throw Error("Сервер вернул неполные данные или другую папку");
     const child = name => {
       const path=dataPath(name);
-      if (path.slice(0,path.lastIndexOf("/"))!==dir)
+      if (path.lastIndexOf("/")!==dir.length || !path.startsWith(dir+"/"))
         throw Error("Получен путь вне запрошенной папки");
       return path;
     };
     for (const sub of result.dirs) dirs.push(child(sub));
     for (const file of result.files) if (audioFile(file)) files.add(child(file));
   }
-  return [...files].sort((a,b)=>a.localeCompare(b,"ru",{numeric:true}));
+  const collator=new Intl.Collator("ru",{numeric:true});
+  return [...files].sort(collator.compare);
+}
+
+// Keep older IndexedDB saves readable and never rebase additions onto another root.
+function catalogPaths(source,state) {
+  return (state.additions ?? []).filter(p=>source.root && p.startsWith(source.root+"/") && audioFile(p));
+}
+
+export function compareCatalog(view,files) {
+  const known=new Set(view.all.map(t=>t.path));
+  const added=files.filter(path=>!known.has(encodePath(path)));
+  for (const path of added) catalogAddition(view.root,path);
+  return {added, duplicates:files.length-added.length};
 }
 
 export function compareScan(source, state, files) {
   const known=new Set(source.tree.all.map(t=>t.path));
+  for (const path of catalogPaths(source,state)) known.add(encodePath(path));
   const personal=files.filter(path=>!known.has(encodePath(path)));
   const old=new Set(state.personal), next=new Set(personal);
   return {personal, added:personal.filter(p=>!old.has(p)), lost:state.personal.filter(p=>!next.has(p)),
@@ -97,13 +111,20 @@ export function organize(source,state) {
     node.direct.push(track);
   };
   for (const t of source.tree.all) add(t);
+  const additions=[];
+  for (const path of catalogPaths(source,state)) {
+    const track=catalogAddition(source.root,path);
+    if (seen.has(track.path)) continue;
+    additions.push(path);
+    add(track);
+  }
   if (state.root) ensure("My Music");
   for (const file of state.personal) {
     if (inside(file,state.root) && audioFile(file) && !seen.has(encodePath(file))) add(personalTrack(file,state.root));
   }
   for (const path of state.folders) ensure(path);
   const unmatched=new Set([...state.moves.keys(),...state.hidden].filter(p=>!seen.has(p)));
-  return {...source, tree, folders, all, unmatched, missing:tree.all.reduce((n,t)=>n+!t.cover,0)};
+  return {...source, tree, folders, all, additions, unmatched, missing:tree.all.reduce((n,t)=>n+!t.cover,0)};
 }
 
 // Logical moves never change the path referenced by the native PlaylistSound.
@@ -134,6 +155,7 @@ export function libraryStore(key, next=null, previous=false) {
       let value, conflict=false;
       req.onsuccess=()=>{
         value=req.result ?? (previous ? null : emptyLibrary());
+        if (value) value.additions ??= [];
         if (!next) return;
         if (next.revision!==value.revision) {
           conflict=true;

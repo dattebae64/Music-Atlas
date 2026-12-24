@@ -4,7 +4,7 @@ import {el, icon, button, cover, label} from "./ui.mjs";
 import { Navigation } from "./navigation.mjs";
 import { Queue, modes } from "./queue.mjs";
 import { Air, Preview, Monitor, requireGM, route } from "./air.mjs";
-import { arrays, parseCatalog, rootPath } from "./catalog.mjs";
+import { arrays, parseCatalog, extendCatalog, rootPath } from "./catalog.mjs";
 
 const PAGE = 40;
 let app;
@@ -378,6 +378,25 @@ class Player extends foundry.applications.api.ApplicationV2 {
       }
     } catch(e) { error(e.message); }
   }
+  async readCatalog({root,file},signal) {
+    requireGM();
+    const url = route(rootPath(root) + "/" + rootPath(file));
+    const response = await fetch(url,{signal,cache:"no-cache",redirect:"error"});
+    if (!response.ok) throw Error("HTTP "+response.status+" · "+root+"/"+file);
+    return response.json();
+  }
+  async downloadCatalog(view) {
+    const cfg=this.config;
+    const data=await this.readCatalog(cfg);
+    if (this.editor?.view!==view) return;
+    requireGM();
+    const catalog=extendCatalog(data,cfg,view.root,view.additions);
+    const link=document.createElement("a");
+    link.download=/\.json$/i.test(cfg.file) ? cfg.file.split("/").pop() : "catalog.json";
+    link.href=URL.createObjectURL(new Blob([JSON.stringify(catalog)],{type:"application/json"}));
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  }
   async load(manual = false) {
     if (this.busy) return;
     if (this.air.active && this.catalog) return error("Остановите эфир перед сменой библиотеки");
@@ -392,11 +411,7 @@ class Player extends foundry.applications.api.ApplicationV2 {
     if (!this.catalog) $(".ma-results").textContent = "Читаю каталог…";
     $(".ma-mapping").replaceChildren();
     try {
-      requireGM();
-      const url = route(rootPath(root) + "/" + rootPath(file));
-      const response = await fetch(url,{signal:controller.signal,cache:"no-cache",redirect:"error"});
-      if (!response.ok) throw Error("HTTP "+response.status+" · "+root+"/"+file);
-      const data = await response.json();
+      const data = await this.readCatalog({root,file},controller.signal);
       if (controller.signal.aborted) return;
       const cfg = {root,file,map,manual:!!(map && saved.manual)};
       const catalog = manual ? null : parseCatalog(data,cfg);

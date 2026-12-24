@@ -74,7 +74,7 @@ test("GM gate and stale events on skip or stop", async () => {
   assert.equal(list.sounds.length,0);
 });
 
-import {parseCatalog, nativeRoot} from "../scripts/catalog.mjs";
+import {parseCatalog, nativeRoot, extendCatalog} from "../scripts/catalog.mjs";
 test("native index: resolves relative base, slash and array folders, artwork and metadata", () => {
   const cfg={root:"Атлас",file:"MusicAtlas/catalog.json",map:{file:"obsolete",list:"tracks"}};
   const data={version:1,base:"..",tracks:[
@@ -156,7 +156,64 @@ test("preview seeks only inside available ranges and leaves live audio untouched
   assert.equal(preview.audio.currentTime,15);
 });
 
-import {emptyLibrary, organize, scanFolder, compareScan, changeFolder, folderPath} from "../scripts/library.mjs";
+import {emptyLibrary, organize, scanFolder, compareScan, compareCatalog, changeFolder, folderPath} from "../scripts/library.mjs";
+
+test("catalog scan uses the native base and deduplicates hidden, personal and imported paths",async()=>{
+  const cfg={root:"Атлас",file:"Index/catalog.json"};
+  const original={version:1,base:"../Музыка",tracks:[
+    {path:"old.ogg",title:"Оригинал",folder:"Сцена",cover:"x.webp",rating:5},
+    {path:"missing.mp3",artist:"Группа"}
+  ]};
+  const source=parseCatalog(original,cfg);
+  const root=source.root;
+  assert.equal(root,"Атлас/Музыка");
+  const state=emptyLibrary();
+  state.hidden.add(source.tree.all[0].path);
+  state.root=root;
+  state.personal=[root+"/mine.wav"];
+  const files=await scanFolder(root,dir=>dir===root
+    ? {dirs:[root+"/Ночь"],files:[root+"/old.ogg",root+"/mine.wav",root+"/x.webp"]}
+    : {dirs:[],files:[dir+"/50% #1.MP3",dir+"/50%25%20%231.MP3"]});
+  const path=root+"/Ночь/50% #1.MP3";
+  const diff=compareCatalog(organize(source,state),files);
+  assert.deepEqual(diff,{added:[path],duplicates:2});
+  state.additions=diff.added;
+  const view=organize(source,state);
+  assert.deepEqual(compareCatalog(view,files).added,[]);
+  assert.deepEqual(compareScan(source,state,files).personal,state.personal);
+  assert.deepEqual(view.tree.all.map(t=>t.title),["missing","50% #1","mine"]);
+  const added=view.folders.get("Ночь").direct[0];
+  assert.equal(added.path,encodePath(path));
+  assert.equal(added.id,"Ночь/50% #1.MP3");
+  assert.throws(()=>compareCatalog(view,["Атлас/other.mp3"]));
+  assert.throws(()=>compareCatalog(view,[root+"/../other.mp3"]));
+  const merged=extendCatalog(structuredClone(original),cfg,root,[path,path]);
+  assert.deepEqual(merged.tracks.slice(0,2),original.tracks);
+  assert.equal(merged.tracks.length,3);
+  assert.deepEqual(parseCatalog(merged,cfg).tree.all[2],added);
+  merged.tracks[2].title="С сервера";
+  state.moves.set(added.path,"Вечер");
+  const reloaded=organize(parseCatalog(merged,cfg),state);
+  assert.deepEqual(reloaded.additions,[]);
+  assert.equal(reloaded.all.length,4);
+  assert.equal(reloaded.folders.get("Вечер").direct[0].title,"С сервера");
+  assert.throws(()=>extendCatalog({...original,base:"."},cfg,root,[path]));
+  assert.equal(organize(parseCatalog({...original,base:"."},cfg),state).additions.length,0);
+});
+
+test("catalog additions support empty native and manually mapped catalogs",()=>{
+  const cfg={root:"Music",file:"catalog.json"};
+  const empty=parseCatalog({tracks:[]},cfg);
+  const state=emptyLibrary();
+  state.additions=["Music/New/file.mp3"];
+  const view=organize(empty,state);
+  assert.equal(view.tree.all[0].group,"New");
+  const manual={...cfg,manual:true,map:{list:"entries",file:"sound",title:"name"}};
+  const data={other:17,entries:[{sound:"a.ogg",name:"One",extra:true}]};
+  const exported=extendCatalog(data,manual,cfg.root,view.additions);
+  assert.deepEqual(exported,{other:17,entries:[{sound:"a.ogg",name:"One",extra:true},{sound:"New/file.mp3"}]});
+  assert.deepEqual(parseCatalog(exported,manual).tree.all[1],view.tree.all[0]);
+});
 
 test("My Music scans only the chosen folder, handles encoded paths and compares before applying",async()=>{
   const state=emptyLibrary();

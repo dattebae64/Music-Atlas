@@ -1,7 +1,7 @@
 import {icon,cover} from "./ui.mjs";
 import {fold,search} from "./catalog.mjs";
 import {requireGM} from "./air.mjs";
-import {organize,libraryStore,changeFolder,folderPath,inside,scanFolder,compareScan,dataPath,UNSORTED} from "./library.mjs";
+import {organize,libraryStore,changeFolder,folderPath,inside,scanFolder,compareScan,compareCatalog,dataPath,UNSORTED} from "./library.mjs";
 
 function element(tag,text,cls) {
   const node=document.createElement(tag);
@@ -97,7 +97,8 @@ export class Editor {
   }
   render() {
     const tabs=element("div",null,"ma-edbar ma-tabs");
-    for (const tab of ["Папки","My Music","Разбор","Скрытые"]) {
+    for (const tab of ["Папки","Каталог","My Music","Разбор","Скрытые"]) {
+      if (tab==="Каталог" && this.player.config.standalone) continue;
       tabs.append(action(tab,()=>{
         this.player.preview.stop();
         this.tab=tab;
@@ -130,7 +131,7 @@ export class Editor {
       this.render();
     },!this.undo.length),action("Сохранить",()=>this.save(),!this.undo.length,"ma-primary"));
     this.box.replaceChildren(tabs,this.body,footer);
-    if (this.tab==="My Music") this.personal();
+    if (this.tab==="My Music" || this.tab==="Каталог") this.scanTab();
     else if (this.tab==="Разбор") this.sort();
     else this.folders();
     this.box.focus({preventScroll:true});
@@ -324,9 +325,13 @@ export class Editor {
     };
     draw();
   }
-  personal() {
-    const root=field("Папка в Data",this.state.root || "My Music",()=>result.replaceChildren());
+  scanTab() {
+    const catalog=this.tab==="Каталог";
+    const source=this.player.source;
+    const initial=catalog ? source.root : this.state.root || "My Music";
+    const root=field("Папка в Data",initial,()=>result.replaceChildren());
     const row=element("div",null,"ma-edbar"), result=element("div",null,"ma-diff");
+    result.setAttribute("role","status");
     const picker=()=>foundry.applications.apps.FilePicker;
     const choose=action("Выбрать",()=>{
       const Picker=picker();
@@ -336,34 +341,44 @@ export class Editor {
       }});
       dialog.render({force:true});
     });
-    const scan=action("Обновить папку",async()=>{
+    const scan=action(catalog ? "Обновить каталог" : "Обновить папку",async()=>{
       const path=root.value.trim().replace(/\/$/,"");
       const state=this.state;
       const status=element("p","Читаю папку…");
       result.replaceChildren(status);
       scan.disabled=choose.disabled=root.disabled=true;
       try {
+        if (catalog && !inside(path,source.root)) throw Error("Выберите папку внутри "+source.root);
         const files=await scanFolder(path,dir=>{
           if (!status.isConnected) throw Error("Проверка отменена");
           requireGM();
           return picker().browse("data",dir);
         },n=>{status.textContent="Проверяю папку № "+n;});
         if (!status.isConnected || state!==this.state) return;
-        const diff=compareScan(this.player.source,state,files);
-        status.textContent="Новых · "+diff.added.length+"   Пропало · "+diff.lost.length+"   Уже в каталоге · "+diff.duplicates;
+        const diff=catalog ? compareCatalog(this.view,files) : compareScan(source,state,files);
+        status.textContent=catalog
+          ? (diff.added.length ? "Новых треков — "+diff.added.length : "Новых треков нет")+". Уже в медиатеке — "+diff.duplicates+"."
+          : "Новых · "+diff.added.length+"   Пропало · "+diff.lost.length+"   Уже в каталоге · "+diff.duplicates;
+        if (catalog && !diff.added.length) return;
         const apply=action("Применить",()=>{
+          if (catalog) return this.edit(s=>{s.additions=s.additions.concat(diff.added);});
           if (diff.lost.length && !confirm("Убрать из индекса отсутствующие треки ("+diff.lost.length+")? Файлы на диске не изменятся.")) return;
           this.edit(s=>{s.root=path; s.personal=diff.personal;});
         },false,"ma-primary");
         result.append(apply);
-        for (const [label,paths] of [["Добавятся",diff.added],["Пропали",diff.lost]]) {
+        for (const [label,paths] of [["Добавятся",diff.added],["Пропали",diff.lost ?? []]]) {
           if (!paths.length) continue;
           const details=element("details");
           details.append(element("summary",label+" · "+paths.length));
-          details.ontoggle=()=>{
-            if (details.open && details.children.length===1)
-              for (const p of paths) details.append(element("p",p));
+          let offset=0;
+          const showMore=()=>{
+            more.remove();
+            for (const p of paths.slice(offset,offset+100)) details.append(element("p",p));
+            offset+=100;
+            if (offset<paths.length) details.append(more);
           };
+          const more=action("Показать ещё",showMore);
+          details.ontoggle=()=>{ if (details.open && !offset) showMore(); };
           result.append(details);
         }
       } catch (e) {
@@ -372,6 +387,22 @@ export class Editor {
     },false,"ma-primary");
     row.append(root,choose,scan);
     this.body.classList.add("ma-personal");
+    if (catalog) {
+      const count=this.view.additions.length;
+      this.body.append(element("h2","Каталог · "+(source.tree.all.length+count).toLocaleString("ru")),
+        element("p","Проверьте всю папку «"+source.root+"» или выберите подпапку с новой музыкой. Плеер предложит добавить только новые треки и сохранит все прежние записи."),
+        row,result);
+      if (!count) return;
+      const exportRow=element("div",null,"ma-edbar ma-export");
+      const download=action("Скачать JSON",async()=>{
+        download.disabled=true;
+        try { await this.player.downloadCatalog(this.view); }
+        finally { download.disabled=false; }
+      });
+      exportRow.append(element("strong","Добавлено локально · "+count.toLocaleString("ru")),download);
+      this.body.append(exportRow,element("p","«Сохранить» запишет изменения в этом браузере. Для других устройств скачайте копию каталога с добавленными треками и замените JSON на сервере."));
+      return;
+    }
     this.body.append(element("h2","My Music · "+this.state.personal.length+" треков"),
       element("p","Добавьте музыку в папку Foundry Data через проводник. Укажите её здесь и обновите индекс. Будут проверены имена файлов и подпапки только внутри выбранной папки."),row,result);
   }

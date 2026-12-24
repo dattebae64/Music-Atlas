@@ -107,6 +107,9 @@ foundry.applications.apps={FilePicker:class {
   static async browse(source,dir) {
     if(source!=="data" || !gm) throw Error("Invalid browse");
     scans.push(dir);
+    if(dir==="_RPG_Sorted") return {target:dir,dirs:[dir+"/Город"],files:[dir+"/catalog.json"]};
+    if(dir==="_RPG_Sorted/Город") return {target:dir,dirs:[dir+"/Ночь"],files:[dir+"/a.wav",dir+"/b.wav"]};
+    if(dir==="_RPG_Sorted/Город/Ночь") return {target:dir,dirs:[],files:[dir+"/c.wav",dir+"/Туман%20%231.ogg"]};
     if(dir==="My Music") return {target:dir,dirs:["My%20Music/Неожиданное"],files:[]};
     if(window.partial) throw Error("Недоступная папка");
     return {target:dir,dirs:[],files:[dir+"/c.wav",dir+"/a.wav",dir+"/notes.txt"]};

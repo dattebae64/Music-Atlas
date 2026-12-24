@@ -344,7 +344,8 @@ export class Navigation {
     if(!tracks.length) {
       const msg=searching ? "Других совпадений нет" : this.mode==="favorites" ? "Добавьте треки звёздочкой рядом с названием." :
         this.mode==="history" ? "Здесь появятся треки из эфира." : children.length ? "Откройте подпапку или измените охват." :
-        "Добавьте музыку в разделе «Управление → My Music».";
+        p.config.standalone ? "Добавьте музыку в разделе «Управление → My Music»." :
+        "Откройте «Управление → Каталог» и нажмите «Обновить каталог».";
       view.append(el("p",msg,"ma-empty"));
     }
     this.start=-1;
